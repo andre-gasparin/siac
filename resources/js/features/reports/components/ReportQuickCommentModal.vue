@@ -49,20 +49,50 @@ interface StatusOption {
     value: ReportIconKind;
     label: string;
     colorClass: string;
+    badgeClass: string;
 }
 
 const statusOptions: StatusOption[] = [
-    { value: 'success', label: 'Sucesso', colorClass: 'text-emerald-600' },
-    { value: 'warning', label: 'Aviso', colorClass: 'text-amber-500' },
-    { value: 'error', label: 'Erro', colorClass: 'text-red-600' },
-    { value: 'info', label: 'Informação', colorClass: 'text-blue-600' },
+    {
+        value: 'success',
+        label: 'Conformidade',
+        colorClass: 'text-emerald-600',
+        badgeClass:
+            'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    },
+    {
+        value: 'warning',
+        label: 'Atenção',
+        colorClass: 'text-amber-500',
+        badgeClass:
+            'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    },
+    {
+        value: 'error',
+        label: 'Erro',
+        colorClass: 'text-red-600',
+        badgeClass:
+            'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300',
+    },
+    {
+        value: 'info',
+        label: 'Informação',
+        colorClass: 'text-blue-600',
+        badgeClass:
+            'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    },
 ];
+
+const statusMap = new Map<ReportIconKind, StatusOption>(
+    statusOptions.map((option) => [option.value, option]),
+);
 
 const selectedStatus = ref<ReportIconKind | null>(null);
 const showStatusDropdown = ref(false);
 const statusDropdownRef = ref<HTMLElement | null>(null);
 
 const selectedParameterIds = ref<number[]>([]);
+const unmatchedParameterNames = ref<string[]>([]);
 const showParameterDropdown = ref(false);
 const parameterDropdownRef = ref<HTMLElement | null>(null);
 const parameterSearchInputRef = ref<HTMLInputElement | null>(null);
@@ -72,6 +102,10 @@ const templates = ref<ReportCommentTemplate[]>([]);
 const isLoadingTemplates = ref(false);
 const templatesLoaded = ref(false);
 const selectedTemplateId = ref<number | null>(null);
+const showTemplateDropdown = ref(false);
+const templateDropdownRef = ref<HTMLElement | null>(null);
+const templateSearchInputRef = ref<HTMLInputElement | null>(null);
+const templateSearch = ref('');
 
 const formMode = ref<'create' | 'edit' | null>(null);
 const editingTemplateId = ref<number | null>(null);
@@ -89,15 +123,21 @@ onClickOutside(parameterDropdownRef, () => {
     showParameterDropdown.value = false;
 });
 
+onClickOutside(templateDropdownRef, () => {
+    showTemplateDropdown.value = false;
+});
+
 const csrfToken = (): string =>
     document
         .querySelector<HTMLMetaElement>('meta[name="csrf-token"]')
         ?.getAttribute('content') ?? '';
 
-const selectedStatusOption = computed(
-    () =>
-        statusOptions.find((option) => option.value === selectedStatus.value) ??
-        null,
+function getStatusOption(status: ReportIconKind | null): StatusOption | null {
+    return status ? (statusMap.get(status) ?? null) : null;
+}
+
+const selectedStatusOption = computed(() =>
+    getStatusOption(selectedStatus.value),
 );
 
 const filteredParameters = computed(() => {
@@ -118,12 +158,50 @@ const selectedParameters = computed(() =>
     ),
 );
 
+const compositionParameterNames = computed(() => {
+    const names = selectedParameters.value.map((parameter) => parameter.name);
+
+    for (const extra of unmatchedParameterNames.value) {
+        if (
+            !names.some(
+                (existing) => existing.toLowerCase() === extra.toLowerCase(),
+            )
+        ) {
+            names.push(extra);
+        }
+    }
+
+    return names;
+});
+
 const selectedTemplate = computed(
     () =>
         templates.value.find(
             (template) => template.id === selectedTemplateId.value,
         ) ?? null,
 );
+
+const filteredTemplates = computed(() => {
+    const query = templateSearch.value.trim().toLowerCase();
+
+    if (!query) {
+        return templates.value;
+    }
+
+    return templates.value.filter((template) => {
+        const statusLabel =
+            getStatusOption(template.status)?.label.toLowerCase() ?? '';
+        const paramsText = (template.parameter_names ?? [])
+            .join(' ')
+            .toLowerCase();
+
+        return (
+            template.body.toLowerCase().includes(query) ||
+            paramsText.includes(query) ||
+            statusLabel.includes(query)
+        );
+    });
+});
 
 function naturalJoin(names: string[]): string {
     if (names.length <= 1) {
@@ -144,12 +222,33 @@ const canSubmit = computed(
         selectedTemplate.value !== null,
 );
 
+function toggleStatusDropdown(): void {
+    showStatusDropdown.value = !showStatusDropdown.value;
+    showParameterDropdown.value = false;
+    showTemplateDropdown.value = false;
+}
+
 function toggleParameterDropdown(): void {
     showParameterDropdown.value = !showParameterDropdown.value;
     showStatusDropdown.value = false;
+    showTemplateDropdown.value = false;
 
     if (showParameterDropdown.value) {
         void nextTick(() => parameterSearchInputRef.value?.focus());
+    }
+}
+
+function toggleTemplateDropdown(): void {
+    if (isLoadingTemplates.value) {
+        return;
+    }
+
+    showTemplateDropdown.value = !showTemplateDropdown.value;
+    showStatusDropdown.value = false;
+    showParameterDropdown.value = false;
+
+    if (showTemplateDropdown.value) {
+        void nextTick(() => templateSearchInputRef.value?.focus());
     }
 }
 
@@ -169,6 +268,50 @@ function removeParameter(parameterId: number): void {
     selectedParameterIds.value = selectedParameterIds.value.filter(
         (id) => id !== parameterId,
     );
+}
+
+function removeUnmatchedParameter(name: string): void {
+    unmatchedParameterNames.value = unmatchedParameterNames.value.filter(
+        (item) => item !== name,
+    );
+}
+
+function applyTemplateParameters(parameterNames: string[]): void {
+    const matchedIds: number[] = [];
+    const unmatched: string[] = [];
+
+    for (const rawName of parameterNames) {
+        const normalized = rawName.trim().toLowerCase();
+        const match = props.parameters.find(
+            (parameter) => parameter.name.trim().toLowerCase() === normalized,
+        );
+
+        if (match) {
+            if (!matchedIds.includes(match.id)) {
+                matchedIds.push(match.id);
+            }
+        } else if (rawName.trim() !== '') {
+            unmatched.push(rawName.trim());
+        }
+    }
+
+    selectedParameterIds.value = matchedIds;
+    unmatchedParameterNames.value = unmatched;
+}
+
+function selectTemplate(template: ReportCommentTemplate): void {
+    selectedTemplateId.value = template.id;
+    selectedStatus.value = template.status ?? null;
+    applyTemplateParameters(template.parameter_names ?? []);
+    showTemplateDropdown.value = false;
+    templateSearch.value = '';
+    confirmingDeleteId.value = null;
+}
+
+function clearSelectedTemplate(): void {
+    selectedTemplateId.value = null;
+    unmatchedParameterNames.value = [];
+    confirmingDeleteId.value = null;
 }
 
 async function fetchTemplates(): Promise<void> {
@@ -212,7 +355,9 @@ function startCreate(): void {
     formMode.value = 'create';
     editingTemplateId.value = null;
     draftBody.value = '';
+    unmatchedParameterNames.value = [];
     confirmingDeleteId.value = null;
+    showTemplateDropdown.value = false;
     errorMessage.value = null;
     void nextTick(() => draftTextareaRef.value?.focus());
 }
@@ -221,7 +366,10 @@ function startEdit(template: ReportCommentTemplate): void {
     formMode.value = 'edit';
     editingTemplateId.value = template.id;
     draftBody.value = template.body;
+    selectedStatus.value = template.status ?? null;
+    applyTemplateParameters(template.parameter_names ?? []);
     confirmingDeleteId.value = null;
+    showTemplateDropdown.value = false;
     errorMessage.value = null;
     void nextTick(() => draftTextareaRef.value?.focus());
 }
@@ -263,13 +411,19 @@ async function saveTemplate(): Promise<void> {
                 'X-CSRF-TOKEN': csrfToken(),
                 'X-Requested-With': 'XMLHttpRequest',
             },
-            body: JSON.stringify({ body: trimmed }),
+            body: JSON.stringify({
+                status: selectedStatus.value,
+                parameter_names: compositionParameterNames.value,
+                body: trimmed,
+            }),
         });
 
         if (!response.ok) {
             const payload = await response.json().catch(() => null);
             const firstError =
                 payload?.errors?.body?.[0] ??
+                payload?.errors?.status?.[0] ??
+                payload?.errors?.parameter_names?.[0] ??
                 payload?.message ??
                 'Não foi possível salvar o comentário.';
 
@@ -330,6 +484,7 @@ async function removeTemplate(templateId: number): Promise<void> {
 
         if (selectedTemplateId.value === templateId) {
             selectedTemplateId.value = null;
+            unmatchedParameterNames.value = [];
         }
 
         if (editingTemplateId.value === templateId) {
@@ -350,11 +505,14 @@ async function removeTemplate(templateId: number): Promise<void> {
 function resetSelections(): void {
     selectedStatus.value = null;
     selectedParameterIds.value = [];
+    unmatchedParameterNames.value = [];
     selectedTemplateId.value = null;
     parameterSearch.value = '';
+    templateSearch.value = '';
     confirmingDeleteId.value = null;
     showStatusDropdown.value = false;
     showParameterDropdown.value = false;
+    showTemplateDropdown.value = false;
     cancelForm();
 }
 
@@ -374,6 +532,7 @@ function handleSubmit(): void {
 function handleClose(): void {
     showStatusDropdown.value = false;
     showParameterDropdown.value = false;
+    showTemplateDropdown.value = false;
     confirmingDeleteId.value = null;
     cancelForm();
     emit('close');
@@ -381,6 +540,12 @@ function handleClose(): void {
 
 function handleKeydown(event: KeyboardEvent): void {
     if (!props.show || event.key !== 'Escape') {
+        return;
+    }
+
+    if (showTemplateDropdown.value) {
+        showTemplateDropdown.value = false;
+
         return;
     }
 
@@ -449,7 +614,8 @@ onBeforeUnmount(() => {
                         Inserir comentário rápido
                     </h3>
                     <p class="text-xs text-muted-foreground">
-                        Combine status, parâmetros e um comentário padrão.
+                        Busque um comentário salvo para preencher todas as
+                        combos ou salve uma nova composição completa.
                     </p>
                 </div>
                 <button
@@ -467,7 +633,7 @@ onBeforeUnmount(() => {
             <!-- Corpo em 3 Colunas -->
             <div class="p-6">
                 <div
-                    class="grid grid-cols-1 gap-5 md:grid-cols-[180px_280px_1fr]"
+                    class="grid grid-cols-1 gap-5 md:grid-cols-[175px_250px_1fr]"
                 >
                     <!-- Coluna 1: Status -->
                     <div class="flex flex-col gap-2">
@@ -479,10 +645,7 @@ onBeforeUnmount(() => {
                                 type="button"
                                 data-test="quick-comment-status-trigger"
                                 class="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 text-xs text-foreground shadow-2xs transition hover:bg-muted/40"
-                                @click="
-                                    showStatusDropdown = !showStatusDropdown;
-                                    showParameterDropdown = false;
-                                "
+                                @click="toggleStatusDropdown"
                             >
                                 <span
                                     v-if="selectedStatusOption"
@@ -577,7 +740,7 @@ onBeforeUnmount(() => {
                         </div>
                     </div>
 
-                    <!-- Coluna 2: Parâmetro (Multi-select combobox estilo Select2) -->
+                    <!-- Coluna 2: Parâmetro (Multi-select combobox) -->
                     <div class="flex flex-col gap-2">
                         <label class="text-xs font-semibold text-foreground">
                             Parâmetro:
@@ -714,34 +877,237 @@ onBeforeUnmount(() => {
                         </div>
                     </div>
 
-                    <!-- Coluna 3: Comentário + Novo / Editar / Remover -->
+                    <!-- Coluna 3: Comentário (Combobox pesquisável com Status + Parâmetros) -->
                     <div class="flex min-w-0 flex-col gap-2">
                         <label class="text-xs font-semibold text-foreground">
                             Comentário:
                         </label>
 
-                        <div class="flex items-center gap-1.5">
-                            <select
-                                v-model="selectedTemplateId"
-                                data-test="quick-comment-select"
-                                :disabled="isLoadingTemplates"
-                                class="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-xs text-foreground shadow-2xs focus:ring-2 focus:ring-primary/30 focus:outline-hidden disabled:opacity-60"
+                        <div class="flex items-start gap-1.5">
+                            <div
+                                ref="templateDropdownRef"
+                                class="relative min-w-0 flex-1"
                             >
-                                <option :value="null">
-                                    {{
+                                <div
+                                    role="combobox"
+                                    tabindex="0"
+                                    :aria-expanded="showTemplateDropdown"
+                                    data-test="quick-comment-select"
+                                    class="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-2xs transition hover:bg-muted/30"
+                                    :class="[
+                                        showTemplateDropdown
+                                            ? 'ring-2 ring-primary/30'
+                                            : '',
                                         isLoadingTemplates
-                                            ? 'Carregando comentários...'
-                                            : 'Selecionar'
-                                    }}
-                                </option>
-                                <option
-                                    v-for="template in templates"
-                                    :key="template.id"
-                                    :value="template.id"
+                                            ? 'cursor-wait opacity-60'
+                                            : '',
+                                    ]"
+                                    @click="toggleTemplateDropdown"
+                                    @keydown.enter.prevent="
+                                        toggleTemplateDropdown
+                                    "
+                                    @keydown.space.prevent="
+                                        toggleTemplateDropdown
+                                    "
                                 >
-                                    {{ template.body }}
-                                </option>
-                            </select>
+                                    <div
+                                        v-if="selectedTemplate"
+                                        class="flex min-w-0 flex-1 items-center gap-1.5"
+                                    >
+                                        <Check
+                                            v-if="
+                                                selectedTemplate.status ===
+                                                'success'
+                                            "
+                                            class="size-3.5 shrink-0 text-emerald-600"
+                                        />
+                                        <AlertTriangle
+                                            v-else-if="
+                                                selectedTemplate.status ===
+                                                'warning'
+                                            "
+                                            class="size-3.5 shrink-0 text-amber-500"
+                                        />
+                                        <X
+                                            v-else-if="
+                                                selectedTemplate.status ===
+                                                'error'
+                                            "
+                                            class="size-3.5 shrink-0 text-red-600"
+                                        />
+                                        <Info
+                                            v-else-if="
+                                                selectedTemplate.status ===
+                                                'info'
+                                            "
+                                            class="size-3.5 shrink-0 text-blue-600"
+                                        />
+                                        <span
+                                            v-if="
+                                                selectedTemplate.parameter_names
+                                                    .length > 0
+                                            "
+                                            class="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                        >
+                                            {{
+                                                selectedTemplate.parameter_names.join(
+                                                    ', ',
+                                                )
+                                            }}
+                                        </span>
+                                        <span class="truncate">{{
+                                            selectedTemplate.body
+                                        }}</span>
+                                    </div>
+                                    <span
+                                        v-else
+                                        class="truncate text-muted-foreground"
+                                    >
+                                        {{
+                                            isLoadingTemplates
+                                                ? 'Carregando comentários...'
+                                                : 'Selecionar ou buscar comentário...'
+                                        }}
+                                    </span>
+
+                                    <div
+                                        class="flex shrink-0 items-center gap-1"
+                                    >
+                                        <button
+                                            v-if="selectedTemplate"
+                                            type="button"
+                                            title="Limpar comentário selecionado"
+                                            class="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                            @click.stop="clearSelectedTemplate"
+                                        >
+                                            <X class="size-3" />
+                                        </button>
+                                        <ChevronDown
+                                            class="size-3.5 text-muted-foreground transition-transform"
+                                            :class="
+                                                showTemplateDropdown
+                                                    ? 'rotate-180'
+                                                    : ''
+                                            "
+                                        />
+                                    </div>
+                                </div>
+
+                                <div
+                                    v-if="showTemplateDropdown"
+                                    data-test="quick-comment-menu"
+                                    class="absolute top-full left-0 z-30 mt-1 w-full rounded-lg border border-border bg-popover p-1.5 shadow-xl"
+                                >
+                                    <div class="relative mb-1.5">
+                                        <Search
+                                            class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                                        />
+                                        <input
+                                            ref="templateSearchInputRef"
+                                            v-model="templateSearch"
+                                            type="text"
+                                            data-test="quick-comment-search"
+                                            placeholder="Buscar por comentário, parâmetro ou status..."
+                                            class="h-8 w-full rounded-md border border-border bg-background pr-2.5 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 focus:outline-hidden"
+                                            @click.stop
+                                        />
+                                    </div>
+
+                                    <div
+                                        class="max-h-60 space-y-1 overflow-y-auto"
+                                    >
+                                        <button
+                                            v-for="template in filteredTemplates"
+                                            :key="template.id"
+                                            type="button"
+                                            :data-test="`quick-comment-option-${template.id}`"
+                                            class="flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left text-xs transition hover:bg-muted"
+                                            :class="
+                                                selectedTemplateId ===
+                                                template.id
+                                                    ? 'bg-muted/80 ring-1 ring-primary/30'
+                                                    : ''
+                                            "
+                                            @click="selectTemplate(template)"
+                                        >
+                                            <div
+                                                v-if="
+                                                    template.status ||
+                                                    template.parameter_names
+                                                        .length > 0
+                                                "
+                                                class="flex flex-wrap items-center gap-1"
+                                            >
+                                                <span
+                                                    v-if="
+                                                        getStatusOption(
+                                                            template.status,
+                                                        )
+                                                    "
+                                                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                                                    :class="
+                                                        getStatusOption(
+                                                            template.status,
+                                                        )?.badgeClass
+                                                    "
+                                                >
+                                                    <Check
+                                                        v-if="
+                                                            template.status ===
+                                                            'success'
+                                                        "
+                                                        class="size-2.5"
+                                                    />
+                                                    <AlertTriangle
+                                                        v-else-if="
+                                                            template.status ===
+                                                            'warning'
+                                                        "
+                                                        class="size-2.5"
+                                                    />
+                                                    <X
+                                                        v-else-if="
+                                                            template.status ===
+                                                            'error'
+                                                        "
+                                                        class="size-2.5"
+                                                    />
+                                                    <Info
+                                                        v-else
+                                                        class="size-2.5"
+                                                    />
+                                                    {{
+                                                        getStatusOption(
+                                                            template.status,
+                                                        )?.label
+                                                    }}
+                                                </span>
+                                                <span
+                                                    v-for="paramName in template.parameter_names"
+                                                    :key="paramName"
+                                                    class="inline-flex items-center rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+                                                >
+                                                    {{ paramName }}
+                                                </span>
+                                            </div>
+                                            <span
+                                                class="leading-snug text-foreground"
+                                            >
+                                                {{ template.body }}
+                                            </span>
+                                        </button>
+
+                                        <p
+                                            v-if="
+                                                filteredTemplates.length === 0
+                                            "
+                                            class="px-2 py-3 text-center text-xs text-muted-foreground"
+                                        >
+                                            Nenhum comentário encontrado.
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
 
                             <button
                                 type="button"
@@ -832,17 +1198,70 @@ onBeforeUnmount(() => {
                         <div
                             v-if="formMode !== null"
                             data-test="quick-comment-form"
-                            class="space-y-2 rounded-xl border border-border bg-muted/35 p-3"
+                            class="space-y-2.5 rounded-xl border border-border bg-muted/35 p-3"
                         >
-                            <p
-                                class="text-[11px] font-semibold text-foreground"
-                            >
-                                {{
-                                    formMode === 'edit'
-                                        ? 'Editar comentário padrão'
-                                        : 'Novo comentário padrão'
-                                }}
-                            </p>
+                            <div class="space-y-1">
+                                <p
+                                    class="text-[11px] font-semibold text-foreground"
+                                >
+                                    {{
+                                        formMode === 'edit'
+                                            ? 'Editar comentário padrão (salva status, parâmetros e comentário)'
+                                            : 'Novo comentário padrão (salva status, parâmetros e comentário)'
+                                    }}
+                                </p>
+                                <div
+                                    class="flex flex-wrap items-center gap-1 text-[11px]"
+                                >
+                                    <span
+                                        v-if="selectedStatusOption"
+                                        class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                                        :class="selectedStatusOption.badgeClass"
+                                    >
+                                        {{ selectedStatusOption.label }}
+                                    </span>
+                                    <span
+                                        v-else
+                                        class="rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                    >
+                                        Sem status
+                                    </span>
+                                    <span
+                                        v-for="parameter in selectedParameters"
+                                        :key="`form-param-${parameter.id}`"
+                                        class="inline-flex items-center rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                                    >
+                                        {{ parameter.name }}
+                                    </span>
+                                    <span
+                                        v-for="extra in unmatchedParameterNames"
+                                        :key="`form-extra-${extra}`"
+                                        class="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                                    >
+                                        {{ extra }}
+                                        <button
+                                            type="button"
+                                            class="hover:text-foreground"
+                                            :title="`Remover ${extra}`"
+                                            @click="
+                                                removeUnmatchedParameter(extra)
+                                            "
+                                        >
+                                            <X class="size-2.5" />
+                                        </button>
+                                    </span>
+                                    <span
+                                        v-if="
+                                            compositionParameterNames.length ===
+                                            0
+                                        "
+                                        class="rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                    >
+                                        Sem parâmetro
+                                    </span>
+                                </div>
+                            </div>
+
                             <textarea
                                 ref="draftTextareaRef"
                                 v-model="draftBody"

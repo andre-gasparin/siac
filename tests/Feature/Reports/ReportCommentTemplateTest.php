@@ -43,24 +43,32 @@ test('admin can list global comment templates across teams', function () {
         ->assertJsonCount(2);
 });
 
-test('admin can store a new global comment template', function () {
+test('admin can store a new global comment template with status and parameter names', function () {
     $response = $this->actingAs($this->admin)
         ->postJson(route('reports.comment-templates.store', ['current_team' => $this->team]), [
+            'status' => 'warning',
+            'parameter_names' => [' pH ', 'Turbidez', 'pH'],
             'body' => '  Necessário ajuste de dosagem do produto químico.  ',
         ]);
 
     $response->assertCreated()
+        ->assertJsonPath('status', 'warning')
+        ->assertJsonPath('parameter_names', ['pH', 'Turbidez'])
         ->assertJsonPath('body', 'Necessário ajuste de dosagem do produto químico.');
 
-    $this->assertDatabaseHas('report_comment_templates', [
-        'created_by' => $this->admin->id,
-        'body' => 'Necessário ajuste de dosagem do produto químico.',
-    ]);
+    $template = ReportCommentTemplate::query()->firstOrFail();
+
+    expect($template->created_by)->toBe($this->admin->id)
+        ->and($template->status)->toBe('warning')
+        ->and($template->parameter_names)->toBe(['pH', 'Turbidez'])
+        ->and($template->body)->toBe('Necessário ajuste de dosagem do produto químico.');
 });
 
 test('admin can update an existing comment template', function () {
     $template = ReportCommentTemplate::factory()->create([
         'created_by' => $this->admin->id,
+        'status' => 'info',
+        'parameter_names' => ['pH'],
         'body' => 'Texto antigo',
     ]);
 
@@ -69,17 +77,32 @@ test('admin can update an existing comment template', function () {
             'current_team' => $this->team,
             'comment_template' => $template->id,
         ]), [
+            'status' => 'error',
+            'parameter_names' => ['Cloro', 'Condutividade'],
             'body' => 'Texto atualizado para o relatório.',
         ]);
 
     $response->assertOk()
         ->assertJsonPath('id', $template->id)
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('parameter_names', ['Cloro', 'Condutividade'])
         ->assertJsonPath('body', 'Texto atualizado para o relatório.');
 
-    $this->assertDatabaseHas('report_comment_templates', [
-        'id' => $template->id,
-        'body' => 'Texto atualizado para o relatório.',
-    ]);
+    $template->refresh();
+
+    expect($template->status)->toBe('error')
+        ->and($template->parameter_names)->toBe(['Cloro', 'Condutividade'])
+        ->and($template->body)->toBe('Texto atualizado para o relatório.');
+});
+
+test('comment template rejects invalid status', function () {
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.comment-templates.store', ['current_team' => $this->team]), [
+            'status' => 'invalid-status',
+            'body' => 'Texto válido.',
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['status']);
 });
 
 test('admin can delete a comment template', function () {

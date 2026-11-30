@@ -63,6 +63,7 @@ const props = withDefaults(
         hideData?: boolean;
         systemName?: string;
         reloadTrigger?: number;
+        canAdvance?: boolean;
     }>(),
     {
         buttonLabel: 'Criar relatório',
@@ -71,12 +72,14 @@ const props = withDefaults(
         hideData: undefined,
         systemName: undefined,
         reloadTrigger: 0,
+        canAdvance: true,
     },
 );
 
 const emit = defineEmits<{
     systemChange: [systemId: number];
     saved: [item: ReportPhrase | null];
+    advance: [];
     cancel: [];
     dateChange: [date: string];
     dirtyChange: [dirty: boolean];
@@ -416,9 +419,9 @@ function applyContent(
     });
 }
 
-async function save(force = false) {
+async function save(force = false): Promise<boolean> {
     if (!context.value || !editor.value) {
-        return;
+        return false;
     }
 
     isSaving.value = true;
@@ -455,12 +458,12 @@ async function save(force = false) {
                     'Outro usuário alterou este item. Clique OK para sobrescrever ou Cancelar para carregar a versão do servidor.',
                 )
             ) {
-                await save(true);
-            } else {
-                await loadContext(true);
+                return await save(true);
             }
 
-            return;
+            await loadContext(true);
+
+            return false;
         }
 
         if (!response.ok) {
@@ -469,11 +472,41 @@ async function save(force = false) {
 
         context.value = await response.json();
         isDirty.value = false;
-        isOpen.value = false;
+
+        if (!props.inline) {
+            isOpen.value = false;
+        }
+
         emit('saved', context.value?.item ?? null);
+
+        return true;
     } finally {
         isSaving.value = false;
     }
+}
+
+async function saveAndAdvance(): Promise<void> {
+    if (isSaving.value || !props.canAdvance) {
+        return;
+    }
+
+    const saved = await save();
+
+    if (!saved) {
+        return;
+    }
+
+    if (props.inline) {
+        if (isFloating.value) {
+            toggleFloating();
+        }
+
+        emit('advance');
+
+        return;
+    }
+
+    await navigateSystem(1);
 }
 
 async function navigateSystem(direction: -1 | 1) {
@@ -506,9 +539,13 @@ function insertCheckPhrase() {
     editor.value
         ?.chain()
         .focus()
-        .insertContent(
-            'Todos os parâmetros estão dentro dos limites estabelecidos.',
-        )
+        .insertContent([
+            { type: 'reportIcon', attrs: { kind: 'success' } },
+            {
+                type: 'text',
+                text: ' Os parâmetros analisados apresentaram resultados em conformidade com a especificação e/ou recomendação.',
+            },
+        ])
         .run();
 }
 
@@ -1008,13 +1045,10 @@ onBeforeUnmount(() => {
                 <ReportEditorToolbar
                     :editor="editor"
                     :context="context"
-                    :is-floating="isFloating"
-                    :show-floating-toggle="inline"
                     :class="isFloating ? 'shrink-0' : ''"
                     v-model:selected-inline-parameter-ids="
                         selectedInlineParameterIds
                     "
-                    @toggle-floating="toggleFloating"
                     @insert-check-phrase="insertCheckPhrase"
                     @insert-icon="insertIcon"
                     @open-quick-comment="showQuickCommentModal = true"
@@ -1056,26 +1090,13 @@ onBeforeUnmount(() => {
                 />
 
                 <footer
-                    class="flex shrink-0 items-center justify-between gap-2 p-3"
+                    class="flex shrink-0 flex-wrap items-center justify-between gap-2 p-3"
                 >
-                    <span class="text-xs text-muted-foreground">
-                        {{
-                            isDirty ? 'Alterações não salvas' : 'Conteúdo salvo'
-                        }}
-                    </span>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                         <button
-                            v-if="inline"
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-muted-foreground shadow-2xs transition hover:bg-muted hover:text-foreground"
-                            @click="emit('cancel')"
-                        >
-                            <X class="size-3.5" />
-                            Cancelar
-                        </button>
-                        <button
                             data-test="save-report"
-                            class="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            class="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                             :disabled="isSaving"
                             @click="save()"
                         >
@@ -1086,7 +1107,54 @@ onBeforeUnmount(() => {
                             <Save v-else class="size-4" />
                             Salvar
                         </button>
+                        <button
+                            type="button"
+                            data-test="save-and-advance-report"
+                            class="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            :disabled="isSaving || !canAdvance"
+                            :title="
+                                canAdvance
+                                    ? 'Salvar e avançar para o próximo sistema'
+                                    : 'Último sistema do relatório'
+                            "
+                            @click="saveAndAdvance()"
+                        >
+                            <Loader2
+                                v-if="isSaving"
+                                class="size-3.5 animate-spin"
+                            />
+                            <span>Salvar e avançar</span>
+                            <ArrowRight v-if="!isSaving" class="size-3.5" />
+                        </button>
+                        <span class="text-xs text-muted-foreground">
+                            {{
+                                isDirty
+                                    ? 'Alterações não salvas'
+                                    : 'Conteúdo salvo'
+                            }}
+                        </span>
                     </div>
+                    <button
+                        v-if="inline"
+                        type="button"
+                        data-test="toggle-floating-editor"
+                        class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition hover:bg-muted"
+                        :class="
+                            isFloating
+                                ? 'border-primary/40 bg-primary/10 text-primary'
+                                : ''
+                        "
+                        :title="
+                            isFloating
+                                ? 'Fixar editor no bloco do sistema'
+                                : 'Flutuar editor de texto'
+                        "
+                        @click="toggleFloating"
+                    >
+                        <Pin v-if="isFloating" class="size-3.5" />
+                        <Move v-else class="size-3.5" />
+                        <span>{{ isFloating ? 'Fixar' : 'Flutuar' }}</span>
+                    </button>
                 </footer>
             </div>
         </section>

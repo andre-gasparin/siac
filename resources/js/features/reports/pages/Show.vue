@@ -1075,7 +1075,40 @@ function handleEditorSaved(
         }
     }
 
-    router.reload();
+    router.reload({
+        only: ['systems', 'activities'],
+    });
+}
+
+function hasNextSystem(systemId: number): boolean {
+    const index = sortedSections.value.findIndex((s) => s.id === systemId);
+
+    return index >= 0 && index < sortedSections.value.length - 1;
+}
+
+function handleAdvanceFromSystem(systemId: number): void {
+    const index = sortedSections.value.findIndex((s) => s.id === systemId);
+
+    if (index < 0 || index >= sortedSections.value.length - 1) {
+        return;
+    }
+
+    const nextSystem = sortedSections.value[index + 1];
+
+    if (!nextSystem) {
+        return;
+    }
+
+    editingSystems[systemId] = false;
+
+    if (layoutMode.value === 'lateral') {
+        lateralSystemId.value = nextSystem.id;
+        activeNavSystemId.value = nextSystem.id;
+
+        return;
+    }
+
+    void focusSystem(nextSystem.id, true);
 }
 
 function handleSystemEditingChange(systemId: number, editing: boolean): void {
@@ -1371,6 +1404,7 @@ onUnmounted(() => {
                         :report-date-reference="report.date_reference"
                         :resolving-suggestions="resolvingSuggestions"
                         :is-lateral-mode="true"
+                        :has-next-system="hasNextSystem(activeLateralSystem.id)"
                         :focus-signal="
                             focusSignals[activeLateralSystem.id] ?? null
                         "
@@ -1393,6 +1427,9 @@ onUnmounted(() => {
                                     activeLateralSystem!,
                                     savedItem,
                                 )
+                        "
+                        @advance="
+                            handleAdvanceFromSystem(activeLateralSystem!.id)
                         "
                         @editing-change="handleSystemEditingChange"
                         @dirty-change="handleSystemDirtyChange"
@@ -1425,6 +1462,7 @@ onUnmounted(() => {
                         :systems="systems"
                         :report-date-reference="report.date_reference"
                         :resolving-suggestions="resolvingSuggestions"
+                        :has-next-system="hasNextSystem(system.id)"
                         :display-signal="displaySignal"
                         :focus-signal="focusSignals[system.id] ?? null"
                         @group-target="handleGroupTarget"
@@ -1439,6 +1477,7 @@ onUnmounted(() => {
                         @editor-saved="
                             (savedItem) => handleEditorSaved(system, savedItem)
                         "
+                        @advance="handleAdvanceFromSystem(system.id)"
                         @editing-change="handleSystemEditingChange"
                         @dirty-change="handleSystemDirtyChange"
                     />

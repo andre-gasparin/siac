@@ -18,6 +18,8 @@ class ReportCommentTemplateFactory extends Factory
     {
         return [
             'created_by' => User::factory(),
+            'status' => null,
+            'parameter_names' => [],
             'body' => fake()->sentence(),
         ];
     }

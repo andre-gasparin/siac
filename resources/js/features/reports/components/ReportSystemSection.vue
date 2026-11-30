@@ -80,6 +80,7 @@ const props = withDefaults(
         reportDateReference: string;
         resolvingSuggestions: Record<number, boolean>;
         isLateralMode?: boolean;
+        hasNextSystem?: boolean;
         displaySignal?: {
             seq: number;
             mode: 'editor' | 'both' | 'close';
@@ -94,6 +95,7 @@ const props = withDefaults(
         systemData: undefined,
         dataCountsBySystem: undefined,
         isLateralMode: false,
+        hasNextSystem: false,
         displaySignal: null,
         focusSignal: null,
     },
@@ -112,6 +114,7 @@ const emit = defineEmits<{
     chart: [system: SystemSection, parameterId: number, type: 'line' | 'bar'];
     resolveSuggestion: [suggestionId: number, decision: 'accept' | 'reject'];
     editorSaved: [item?: ReportPhrase | null];
+    advance: [];
     editingChange: [systemId: number, editing: boolean];
     dirtyChange: [systemId: number, dirty: boolean];
 }>();
@@ -758,7 +761,9 @@ function handleUngroupMember(member: SystemSection): void {
                         :hide-data="isDataHidden"
                         :system-name="system.name"
                         :reload-trigger="editorReloadTrigger"
+                        :can-advance="hasNextSystem"
                         @saved="handleSaved"
+                        @advance="emit('advance')"
                         @cancel="handleCancelEditing"
                         @dirty-change="
                             (dirty) => emit('dirtyChange', system.id, dirty)

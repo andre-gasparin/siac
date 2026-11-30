@@ -29,6 +29,8 @@ class ReportCommentTemplateController extends Controller
     {
         $template = ReportCommentTemplate::query()->create([
             'created_by' => $request->user()?->id,
+            'status' => $request->validated('status'),
+            'parameter_names' => $this->normalizeParameterNames($request->validated('parameter_names')),
             'body' => trim((string) $request->validated('body')),
         ]);
 
@@ -41,6 +43,8 @@ class ReportCommentTemplateController extends Controller
         ReportCommentTemplate $comment_template,
     ): JsonResponse {
         $comment_template->update([
+            'status' => $request->validated('status'),
+            'parameter_names' => $this->normalizeParameterNames($request->validated('parameter_names')),
             'body' => trim((string) $request->validated('body')),
         ]);
 
@@ -60,12 +64,37 @@ class ReportCommentTemplateController extends Controller
     }
 
     /**
-     * @return array{id: int, body: string, created_at: string|null, updated_at: string|null}
+     * @param  array<int, mixed>|null  $names
+     * @return list<string>
+     */
+    private function normalizeParameterNames(?array $names): array
+    {
+        if ($names === null) {
+            return [];
+        }
+
+        $normalized = [];
+
+        foreach ($names as $name) {
+            $trimmed = trim((string) $name);
+
+            if ($trimmed !== '' && ! in_array($trimmed, $normalized, true)) {
+                $normalized[] = $trimmed;
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @return array{id: int, status: string|null, parameter_names: list<string>, body: string, created_at: string|null, updated_at: string|null}
      */
     private function serialize(ReportCommentTemplate $template): array
     {
         return [
             'id' => $template->id,
+            'status' => $template->status,
+            'parameter_names' => array_values($template->parameter_names ?? []),
             'body' => $template->body,
             'created_at' => $template->created_at?->utc()->toIso8601String(),
             'updated_at' => $template->updated_at?->utc()->toIso8601String(),

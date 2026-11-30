@@ -177,6 +177,27 @@ function openObservations(row: ReportTableRow): void {
     };
 }
 
+const COLUMN_WIDTHS = {
+    parameter: 320,
+    system: 180,
+    type: 76,
+    limits: 136,
+    valueMin: 84,
+    mean: 96,
+    chart: 84,
+} as const;
+
+const tableMinWidth = computed(
+    () =>
+        COLUMN_WIDTHS.parameter +
+        (props.showSystemColumn ? COLUMN_WIDTHS.system : 0) +
+        COLUMN_WIDTHS.type +
+        COLUMN_WIDTHS.limits +
+        props.rows.length * COLUMN_WIDTHS.valueMin +
+        (props.showMean ? COLUMN_WIDTHS.mean : 0) +
+        (props.showCharts ? COLUMN_WIDTHS.chart : 0),
+);
+
 const totalColumnsCount = computed(
     () =>
         1 +
@@ -201,32 +222,54 @@ const totalColumnsCount = computed(
             class="max-h-[560px] w-full overflow-auto rounded-lg border border-border bg-card shadow-2xs"
         >
             <table
-                class="w-full min-w-max border-separate border-spacing-0 tabular-nums"
-                :style="{ fontSize: `${tableFontSize}px` }"
+                class="w-full table-fixed border-separate border-spacing-0 tabular-nums"
+                :style="{
+                    fontSize: `${tableFontSize}px`,
+                    minWidth: `${tableMinWidth}px`,
+                }"
             >
+                <colgroup>
+                    <col :style="{ width: `${COLUMN_WIDTHS.parameter}px` }" />
+                    <col
+                        v-if="showSystemColumn"
+                        :style="{ width: `${COLUMN_WIDTHS.system}px` }"
+                    />
+                    <col :style="{ width: `${COLUMN_WIDTHS.type}px` }" />
+                    <col :style="{ width: `${COLUMN_WIDTHS.limits}px` }" />
+                    <col v-for="row in rows" :key="`col-${row.timestamp}`" />
+                    <col
+                        v-if="showMean"
+                        :style="{ width: `${COLUMN_WIDTHS.mean}px` }"
+                    />
+                    <col
+                        v-if="showCharts"
+                        :style="{ width: `${COLUMN_WIDTHS.chart}px` }"
+                    />
+                </colgroup>
+
                 <thead class="sticky top-0 z-20 bg-muted/95 backdrop-blur-sm">
                     <tr class="text-[11px] font-semibold text-muted-foreground">
                         <th
-                            class="sticky left-0 z-30 min-w-52 border-r border-b border-border bg-muted px-3 py-2 text-left text-foreground"
+                            class="sticky left-0 z-30 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
                         >
                             Parâmetro
                         </th>
 
                         <th
                             v-if="showSystemColumn"
-                            class="min-w-36 border-r border-b border-border bg-muted px-2.5 py-2 text-left text-foreground"
+                            class="border-r border-b border-border bg-muted px-2.5 py-2 text-left whitespace-nowrap text-foreground"
                         >
                             Sistema
                         </th>
 
                         <th
-                            class="w-16 border-r border-b border-border px-2 py-2 text-center"
+                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
                         >
                             Tipo
                         </th>
 
                         <th
-                            class="min-w-24 border-r border-b border-border px-2 py-2 text-center"
+                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
                         >
                             Limites
                         </th>
@@ -234,7 +277,7 @@ const totalColumnsCount = computed(
                         <th
                             v-for="row in rows"
                             :key="row.timestamp"
-                            class="min-w-16 border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground"
+                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground"
                         >
                             <span
                                 class="inline-flex items-center justify-center gap-1"
@@ -255,14 +298,14 @@ const totalColumnsCount = computed(
 
                         <th
                             v-if="showMean"
-                            class="min-w-20 border-r border-b border-border bg-muted/95 px-2.5 py-2 text-center font-bold text-foreground"
+                            class="border-r border-b border-border bg-muted/95 px-2.5 py-2 text-center font-bold whitespace-nowrap text-foreground"
                         >
                             Média
                         </th>
 
                         <th
                             v-if="showCharts"
-                            class="w-16 border-b border-border px-2 py-2 text-center"
+                            class="border-b border-border px-2 py-2 text-center whitespace-nowrap"
                         >
                             Gráfico
                         </th>
@@ -282,18 +325,20 @@ const totalColumnsCount = computed(
                     >
                         <!-- Parâmetro + Unidade + TAG -->
                         <td
-                            class="sticky left-0 z-10 min-w-52 border-r border-b border-border/70 bg-card px-3 py-2 text-left"
+                            class="sticky left-0 z-10 overflow-hidden border-r border-b border-border/70 bg-card px-3 py-2 text-left"
                         >
-                            <div class="flex items-baseline gap-1.5">
+                            <div
+                                class="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap"
+                            >
                                 <span
-                                    class="font-semibold text-foreground"
+                                    class="truncate font-semibold text-foreground"
                                     :title="parameter.name"
                                 >
                                     {{ parameter.name }}
                                 </span>
                                 <span
                                     v-if="parameter.unit"
-                                    class="text-[0.85em] font-medium text-muted-foreground"
+                                    class="shrink-0 text-[0.85em] font-medium text-muted-foreground"
                                 >
                                     {{ parameter.unit }}
                                 </span>
@@ -301,9 +346,9 @@ const totalColumnsCount = computed(
 
                             <div
                                 v-if="showTags"
-                                class="mt-0.5 flex items-center gap-1 text-[10.5px] text-muted-foreground"
+                                class="mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] whitespace-nowrap text-muted-foreground"
                             >
-                                <span class="font-semibold">TAG:</span>
+                                <span class="shrink-0 font-semibold">TAG:</span>
                                 <span class="truncate">
                                     {{ parameter.tag || parameter.code || '–' }}
                                 </span>
@@ -329,14 +374,15 @@ const totalColumnsCount = computed(
                         <!-- Sistema (somente no modo comparativo Por parâmetro) -->
                         <td
                             v-if="showSystemColumn"
-                            class="border-r border-b border-border/70 px-2.5 py-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground"
+                            class="truncate border-r border-b border-border/70 px-2.5 py-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground"
+                            :title="parameter.system_name || undefined"
                         >
                             {{ parameter.system_name || '—' }}
                         </td>
 
                         <!-- Tipo -->
                         <td
-                            class="border-r border-b border-border/70 px-2 py-2 text-center"
+                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
                         >
                             <span
                                 v-if="getCategoryMeta(parameter.category)"
@@ -355,7 +401,7 @@ const totalColumnsCount = computed(
 
                         <!-- Limites -->
                         <td
-                            class="border-r border-b border-border/70 px-2 py-2 text-center"
+                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
                         >
                             <span
                                 v-if="hasLimits(parameter)"
@@ -372,7 +418,7 @@ const totalColumnsCount = computed(
                         <td
                             v-for="row in rows"
                             :key="`${parameter.id}-${row.timestamp}`"
-                            class="min-w-16 border-r border-b border-border/70 px-2 py-2 text-center"
+                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
                             :class="
                                 isValueOutsideLimits(
                                     row.values[parameter.id],
@@ -396,7 +442,7 @@ const totalColumnsCount = computed(
                         <!-- Média -->
                         <td
                             v-if="showMean"
-                            class="min-w-20 border-r border-b border-border/70 bg-[var(--report-mean)] px-2.5 py-2 text-center font-semibold text-foreground"
+                            class="border-r border-b border-border/70 bg-[var(--report-mean)] px-2.5 py-2 text-center font-semibold whitespace-nowrap text-foreground"
                         >
                             {{ getAverageFormatted(parameter) }}
                         </td>
@@ -404,7 +450,7 @@ const totalColumnsCount = computed(
                         <!-- Gráficos -->
                         <td
                             v-if="showCharts"
-                            class="border-b border-border/70 px-2 py-2 text-center"
+                            class="border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
                         >
                             <div class="flex items-center justify-center gap-1">
                                 <button

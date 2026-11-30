@@ -161,6 +161,8 @@ export type ReportIconKind = 'error' | 'warning' | 'success' | 'info';
 
 export interface ReportCommentTemplate {
     id: number;
+    status: ReportIconKind | null;
+    parameter_names: string[];
     body: string;
     created_at: string | null;
     updated_at: string | null;
