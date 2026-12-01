@@ -105,6 +105,7 @@ onMounted(load);
             :series="series"
             :height="node.attrs.height"
             :axes="node.attrs.axes"
+            :display="node.attrs.display"
         />
         <p
             v-else-if="!isLoading"

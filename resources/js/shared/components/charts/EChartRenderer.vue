@@ -2,6 +2,10 @@
 import * as echarts from 'echarts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
+export type ChartAxisPosition = 'left' | 'right' | 'right2';
+export type ChartDensity = 'auto' | 'low' | 'medium' | 'high';
+export type ChartSeriesType = 'line' | 'bar' | 'points' | 'area';
+
 export interface ChartAxisConfig {
     min?: number | null;
     max?: number | null;
@@ -10,19 +14,35 @@ export interface ChartAxisConfig {
 export interface ChartAxesConfig {
     left?: ChartAxisConfig | null;
     right?: ChartAxisConfig | null;
+    right2?: ChartAxisConfig | null;
+}
+
+export interface ChartDisplayOptions {
+    legend?: boolean;
+    xDensity?: ChartDensity;
+    yDensity?: ChartDensity;
+    showXTime?: boolean;
+    title?: string;
 }
 
 export interface ChartSeries {
     parameter_id: number;
     label: string;
-    chart_type: 'line' | 'bar' | 'area';
+    system_name?: string | null;
+    category?: string | null;
+    tag?: string | null;
+    chart_type: ChartSeriesType;
     color: string;
-    stroke_width: number;
-    axis_position: 'left' | 'right';
+    stroke_width?: number;
+    axis_position: ChartAxisPosition;
     min_val?: number | null;
     max_val?: number | null;
+    parameter_min?: number | null;
+    parameter_max?: number | null;
+    show_limits?: boolean;
+    smooth?: boolean;
     decimals?: number;
-    unit?: string;
+    unit?: string | null;
     show_points?: boolean;
     show_values?: boolean;
     data: Array<{ timestamp: string; formatted_time?: string; value: number }>;
@@ -33,15 +53,39 @@ const props = withDefaults(
         series: ChartSeries[];
         height?: number;
         axes?: ChartAxesConfig | null;
+        display?: ChartDisplayOptions | null;
     }>(),
-    { height: 300, axes: null },
+    { height: 340, axes: null, display: null },
 );
 
 const chartElement = ref<HTMLDivElement | null>(null);
 let chart: echarts.ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let themeObserver: MutationObserver | null = null;
 
-function formatAxisDate(value: number | string): string {
+function isDarkTheme(): boolean {
+    if (typeof document === 'undefined') {
+        return false;
+    }
+
+    return document.documentElement.classList.contains('dark');
+}
+
+function escapeHtml(text: string): string {
+    return String(text).replace(
+        /[&<>"']/g,
+        (c) =>
+            ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;',
+            })[c] ?? c,
+    );
+}
+
+function formatAxisDate(value: number | string, showTime = false): string {
     const date = new Date(value);
 
     if (Number.isNaN(date.getTime())) {
@@ -51,7 +95,14 @@ function formatAxisDate(value: number | string): string {
     const day = String(date.getDate()).padStart(2, '0');
     const month = String(date.getMonth() + 1).padStart(2, '0');
 
-    return `${day}/${month}`;
+    if (!showTime) {
+        return `${day}/${month}`;
+    }
+
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+
+    return `${day}/${month}\n${hours}:${minutes}`;
 }
 
 function formatTooltipDateTime(value: number | string): string {
@@ -95,12 +146,56 @@ function toFiniteNumber(value: unknown): number | null {
     return Number.isFinite(numeric) ? numeric : null;
 }
 
+function normalizeAxis(position?: string | null): ChartAxisPosition {
+    if (position === 'right' || position === 'right2') {
+        return position;
+    }
+
+    return 'left';
+}
+
+function seriesDisplayName(s: ChartSeries): string {
+    const categoryPart = s.category ? ` (${s.category})` : '';
+    const base = `${s.label}${categoryPart}`;
+
+    if (s.system_name) {
+        return `${s.system_name} — ${base}`;
+    }
+
+    return base;
+}
+
+function effectiveLimitBounds(s: ChartSeries): {
+    min: number | null;
+    max: number | null;
+} {
+    const paramMin = toFiniteNumber(s.parameter_min);
+    const paramMax = toFiniteNumber(s.parameter_max);
+    const minVal = toFiniteNumber(s.min_val);
+    const maxVal = toFiniteNumber(s.max_val);
+
+    return {
+        min: paramMin ?? minVal,
+        max: paramMax ?? maxVal,
+    };
+}
+
+function shouldShowLimits(s: ChartSeries): boolean {
+    if (typeof s.show_limits === 'boolean') {
+        return s.show_limits;
+    }
+
+    return (
+        toFiniteNumber(s.min_val) !== null || toFiniteNumber(s.max_val) !== null
+    );
+}
+
 function computeAxisBounds(
     axisSeries: ChartSeries[],
     axisConfig?: ChartAxisConfig | null,
 ): {
-    min: number | undefined;
-    max: number | undefined;
+    min: number;
+    max: number;
 } {
     const explicitMin = toFiniteNumber(axisConfig?.min);
     const explicitMax = toFiniteNumber(axisConfig?.max);
@@ -112,71 +207,59 @@ function computeAxisBounds(
     const allValues = axisSeries.flatMap((s) =>
         s.data.map((d) => d.value).filter((v) => Number.isFinite(v)),
     );
-    const minLimits = axisSeries
-        .map((s) => toFiniteNumber(s.min_val))
-        .filter((v): v is number => v !== null);
-    const maxLimits = axisSeries
-        .map((s) => toFiniteNumber(s.max_val))
-        .filter((v): v is number => v !== null);
-
-    const hasPh = axisSeries.some((s) => s.label.toLowerCase().includes('ph'));
-    const hasNegative =
-        allValues.some((v) => v < 0) || minLimits.some((v) => v < 0);
-
-    let computedMin: number | undefined = 0;
-
-    if (explicitMin !== null && !hasInvalidRange) {
-        computedMin = explicitMin;
-    } else if (hasPh || hasNegative) {
-        const candidates = [...allValues, ...minLimits];
-
-        if (candidates.length > 0) {
-            const lowest = Math.min(...candidates);
-            const highest = Math.max(...allValues, ...maxLimits, lowest);
-            const rawRange = Math.abs(highest - lowest);
-            const span =
-                rawRange > 0
-                    ? rawRange
-                    : Math.max(Math.abs(lowest) * 0.2, 0.01);
-            const precision = span < 0.5 ? 4 : 2;
-            computedMin = Number((lowest - span * 0.15).toFixed(precision));
-        } else {
-            computedMin = undefined;
+    const visibleLimits = axisSeries.flatMap((s) => {
+        if (!shouldShowLimits(s)) {
+            return [];
         }
-    } else if (minLimits.length > 0 && allValues.length > 0) {
-        const lowest = Math.min(...allValues, ...minLimits);
-        computedMin = lowest < 0 ? Number((lowest * 1.15).toFixed(2)) : 0;
+
+        const limits = effectiveLimitBounds(s);
+
+        return [limits.min, limits.max].filter((v): v is number => v !== null);
+    });
+
+    const hasBar = axisSeries.some((s) => s.chart_type === 'bar');
+    const candidates = [...allValues, ...visibleLimits];
+
+    if (hasBar) {
+        candidates.push(0);
     }
 
-    let computedMax: number | undefined = undefined;
+    let lo = candidates.length > 0 ? Math.min(...candidates) : 0;
+    let hi = candidates.length > 0 ? Math.max(...candidates) : 1;
 
-    if (explicitMax !== null && !hasInvalidRange) {
-        computedMax = explicitMax;
-    } else {
-        const maxCandidates = [...allValues, ...maxLimits, ...minLimits];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        lo = 0;
+        hi = 1;
+    }
 
-        if (
-            maxCandidates.length > 0 &&
-            (maxLimits.length > 0 || minLimits.length > 0)
-        ) {
-            const highest = Math.max(...maxCandidates);
-            const lowest =
-                computedMin ?? Math.min(...allValues, ...minLimits, 0);
-            const rawRange = Math.abs(highest - lowest);
-            const span =
-                rawRange > 0
-                    ? rawRange
-                    : Math.max(Math.abs(highest) * 0.2, 0.01);
-            const precision = span < 0.5 ? 4 : 2;
-            const autoMax = Number((highest + span * 0.12).toFixed(precision));
-            computedMax =
-                computedMin !== undefined && autoMax <= computedMin
-                    ? undefined
-                    : autoMax;
+    const span = Math.max(hi - lo, Math.abs(hi) * 0.1, 0.1);
+
+    if (!hasBar) {
+        lo -= span * 0.13;
+    }
+
+    hi += span * 0.13;
+
+    if (!hasInvalidRange) {
+        if (explicitMin !== null) {
+            lo = explicitMin;
+        }
+
+        if (explicitMax !== null) {
+            hi = explicitMax;
         }
     }
 
-    return { min: computedMin, max: computedMax };
+    if (hi <= lo) {
+        hi = lo + 1;
+    }
+
+    const precision = hi - lo < 1 ? 4 : 2;
+
+    return {
+        min: Number(lo.toFixed(precision)),
+        max: Number(hi.toFixed(precision)),
+    };
 }
 
 function renderChart() {
@@ -185,128 +268,281 @@ function renderChart() {
     }
 
     chart ??= echarts.init(chartElement.value);
-    const axes = new Map<'left' | 'right', number>();
-    const yAxis: echarts.YAXisComponentOption[] = [];
-    const seriesByAxis = new Map<'left' | 'right', ChartSeries[]>();
+
+    const dark = isDarkTheme();
+    const inkColor = dark ? '#dce8f2' : '#273b4d';
+    const mutedColor = dark ? '#9bb2c5' : '#4d6375';
+    const gridColor = dark ? '#2d3f52' : '#e7edf2';
+    const y3Color = dark ? '#d9b8f2' : '#624875';
+    const alertRed = '#cf3443';
+
+    const showLegend = props.display?.legend !== false;
+    const xDensity: ChartDensity = props.display?.xDensity ?? 'high';
+    const yDensity: ChartDensity = props.display?.yDensity ?? 'high';
+    const showXTime = Boolean(props.display?.showXTime);
+
+    const ySplitNumber =
+        (
+            { low: 2, medium: 4, high: 8, auto: 4 } as Record<
+                ChartDensity,
+                number
+            >
+        )[yDensity] ?? 8;
+    const xSplitNumber =
+        (
+            { low: 4, medium: 7, high: 11, auto: 7 } as Record<
+                ChartDensity,
+                number
+            >
+        )[xDensity] ?? 11;
+
+    const axisMap = new Map<ChartAxisPosition, number>();
+    const axisBoundsMap = new Map<
+        ChartAxisPosition,
+        { min: number; max: number }
+    >();
+    const seriesByAxis = new Map<ChartAxisPosition, ChartSeries[]>();
 
     for (const s of props.series) {
-        const key: 'left' | 'right' =
-            s.axis_position === 'right' ? 'right' : 'left';
+        const key = normalizeAxis(s.axis_position);
         const group = seriesByAxis.get(key) ?? [];
         group.push(s);
         seriesByAxis.set(key, group);
     }
 
-    const seriesWithLimitsCount = props.series.filter(
-        (s) =>
-            toFiniteNumber(s.min_val) !== null ||
-            toFiniteNumber(s.max_val) !== null,
-    ).length;
-    const hasMultipleLimitSeries = seriesWithLimitsCount > 1;
+    const yAxis: echarts.YAXisComponentOption[] = [];
+    const axisOrder: ChartAxisPosition[] = ['left', 'right', 'right2'];
 
-    const renderedSeries = props.series.map((series) => {
-        const key: 'left' | 'right' =
-            series.axis_position === 'right' ? 'right' : 'left';
-        let axisIndex = axes.get(key);
+    for (const key of axisOrder) {
+        const group = seriesByAxis.get(key);
 
-        if (axisIndex === undefined) {
-            axisIndex = yAxis.length;
-            axes.set(key, axisIndex);
-            const group = seriesByAxis.get(key) ?? [series];
-            const bounds = computeAxisBounds(group, props.axes?.[key]);
-
-            yAxis.push({
-                type: 'value',
-                position: key,
-                min: bounds.min,
-                max: bounds.max,
-                name: series.unit ?? '',
-                axisLabel: {
-                    formatter: (value: number) => formatNumericValue(value),
-                },
-                splitLine: { show: axisIndex === 0 },
-            });
+        if (!group || group.length === 0) {
+            continue;
         }
+
+        const axisIndex = yAxis.length;
+        axisMap.set(key, axisIndex);
+        const bounds = computeAxisBounds(group, props.axes?.[key]);
+        axisBoundsMap.set(key, bounds);
+
+        const units = Array.from(
+            new Set(
+                group.map((s) => s.unit).filter((u): u is string => Boolean(u)),
+            ),
+        );
+        const axisCode = key === 'left' ? 'Y1' : key === 'right' ? 'Y2' : 'Y3';
+        const axisName =
+            units.length > 0 ? `${axisCode} · ${units.join(' / ')}` : axisCode;
+        const axisTint = key === 'right2' ? y3Color : mutedColor;
+
+        yAxis.push({
+            type: 'value',
+            position: key === 'left' ? 'left' : 'right',
+            offset: key === 'right2' ? 74 : 0,
+            min: bounds.min,
+            max: bounds.max,
+            splitNumber: ySplitNumber,
+            name: axisName,
+            nameLocation: 'middle',
+            nameRotate: 90,
+            nameGap: 50,
+            nameTextStyle: {
+                color: axisTint,
+                fontSize: 11,
+                fontWeight: 700,
+            },
+            axisLine: {
+                show: key === 'right2',
+                lineStyle: { color: dark ? '#4b5f73' : '#a8afbd' },
+            },
+            axisLabel: {
+                color: axisTint,
+                fontSize: 10,
+                formatter: (value: number) =>
+                    formatNumericValue(
+                        value,
+                        bounds.max > 50 ? 0 : bounds.max < 1 ? 3 : 2,
+                    ),
+            },
+            splitLine: {
+                show: axisIndex === 0,
+                lineStyle: { color: gridColor },
+            },
+        });
+    }
+
+    // V26 rule: count distinct series that have at least one visible control limit within their axis range.
+    const seriesWithVisibleLimits = props.series.filter((s) => {
+        if (!shouldShowLimits(s)) {
+            return false;
+        }
+
+        const key = normalizeAxis(s.axis_position);
+        const bounds = axisBoundsMap.get(key);
+        const limits = effectiveLimitBounds(s);
+
+        if (!bounds) {
+            return limits.min !== null || limits.max !== null;
+        }
+
+        return [limits.min, limits.max].some(
+            (v) => v !== null && v >= bounds.min && v <= bounds.max,
+        );
+    });
+    const useRedReferenceLimits = seriesWithVisibleLimits.length <= 1;
+
+    const visualMaps: echarts.VisualMapComponentOption[] = [];
+
+    const renderedSeries = props.series.map((series, seriesIndex) => {
+        const key = normalizeAxis(series.axis_position);
+        const axisIndex = axisMap.get(key) ?? 0;
+        const bounds = axisBoundsMap.get(key);
+        const limits = effectiveLimitBounds(series);
+        const showLimitsForSeries = shouldShowLimits(series);
 
         const isBar = series.chart_type === 'bar';
+        const isPoints = series.chart_type === 'points';
         const isArea = series.chart_type === 'area';
-        const minVal = toFiniteNumber(series.min_val);
-        const maxVal = toFiniteNumber(series.max_val);
-        const limitColor = hasMultipleLimitSeries ? series.color : '#ef4444';
+        const isLine = !isBar && !isPoints;
 
+        const limitColor = useRedReferenceLimits ? '#c83743' : series.color;
         const markLineData: Array<Record<string, unknown>> = [];
 
-        if (minVal !== null) {
-            const formattedMin = formatNumericValue(minVal, series.decimals);
-            markLineData.push({
-                yAxis: minVal,
-                name: 'Limite Mín.',
-                lineStyle: { color: limitColor, type: 'dashed', width: 1.5 },
-                label: {
-                    formatter: hasMultipleLimitSeries
-                        ? `Mín (${series.label}): ${formattedMin}`
-                        : `Mín: ${formattedMin}`,
-                    position: 'insideStartTop',
-                    color: limitColor,
-                    fontSize: 10,
-                    fontWeight: 600,
-                    fontFamily: "'Poppins', sans-serif",
-                },
-            });
+        if (showLimitsForSeries) {
+            if (
+                limits.min !== null &&
+                (!bounds ||
+                    (limits.min >= bounds.min && limits.min <= bounds.max))
+            ) {
+                const formattedMin = formatNumericValue(
+                    limits.min,
+                    series.decimals,
+                );
+                markLineData.push({
+                    yAxis: limits.min,
+                    name: 'Limite Mín.',
+                    lineStyle: {
+                        color: limitColor,
+                        type: 'dashed',
+                        width: 1.5,
+                    },
+                    label: {
+                        formatter: useRedReferenceLimits
+                            ? `Mín ${formattedMin}`
+                            : `Mín (${series.label}): ${formattedMin}`,
+                        position: 'insideStartTop',
+                        color: limitColor,
+                        fontSize: 10,
+                        fontWeight: 700,
+                    },
+                });
+            }
+
+            if (
+                limits.max !== null &&
+                (!bounds ||
+                    (limits.max >= bounds.min && limits.max <= bounds.max))
+            ) {
+                const formattedMax = formatNumericValue(
+                    limits.max,
+                    series.decimals,
+                );
+                markLineData.push({
+                    yAxis: limits.max,
+                    name: 'Limite Máx.',
+                    lineStyle: {
+                        color: limitColor,
+                        type: 'dashed',
+                        width: 1.5,
+                    },
+                    label: {
+                        formatter: useRedReferenceLimits
+                            ? `Máx ${formattedMax}`
+                            : `Máx (${series.label}): ${formattedMax}`,
+                        position: 'insideEndTop',
+                        color: limitColor,
+                        fontSize: 10,
+                        fontWeight: 700,
+                    },
+                });
+            }
         }
 
-        if (maxVal !== null) {
-            const formattedMax = formatNumericValue(maxVal, series.decimals);
-            markLineData.push({
-                yAxis: maxVal,
-                name: 'Limite Máx.',
-                lineStyle: { color: limitColor, type: 'dashed', width: 1.5 },
-                label: {
-                    formatter: hasMultipleLimitSeries
-                        ? `Máx (${series.label}): ${formattedMax}`
-                        : `Máx: ${formattedMax}`,
-                    position: 'insideEndTop',
-                    color: limitColor,
-                    fontSize: 10,
-                    fontWeight: 600,
-                    fontFamily: "'Poppins', sans-serif",
-                },
+        // Exact curve clipping for line/area series outside registered control limits (V29 section 10).
+        if (isLine && (limits.min !== null || limits.max !== null)) {
+            const pieces: Array<Record<string, unknown>> = [];
+
+            if (limits.min !== null) {
+                pieces.push({ lt: limits.min, color: alertRed });
+            }
+
+            const insidePiece: Record<string, unknown> = {
+                color: series.color,
+            };
+
+            if (limits.min !== null) {
+                insidePiece.gte = limits.min;
+            }
+
+            if (limits.max !== null) {
+                insidePiece.lte = limits.max;
+            }
+
+            pieces.push(insidePiece);
+
+            if (limits.max !== null) {
+                pieces.push({ gt: limits.max, color: alertRed });
+            }
+
+            visualMaps.push({
+                type: 'piecewise',
+                show: false,
+                seriesIndex,
+                dimension: 1,
+                pieces,
             });
         }
 
         const dataPoints = series.data.map((point) => {
             const isOutOfBounds =
-                (minVal !== null && point.value < minVal) ||
-                (maxVal !== null && point.value > maxVal);
+                (limits.min !== null && point.value < limits.min) ||
+                (limits.max !== null && point.value > limits.max);
 
-            if (isBar && isOutOfBounds) {
+            if ((isBar || isPoints) && isOutOfBounds) {
                 return {
                     value: [point.timestamp, point.value],
-                    itemStyle: { color: '#ef4444' },
+                    itemStyle: { color: alertRed },
+                    ...(isPoints ? { symbolSize: 8 } : {}),
                 };
             }
 
             return [point.timestamp, point.value];
         });
 
-        return {
-            name: series.label,
-            type: isBar ? ('bar' as const) : ('line' as const),
+        const baseSeries: Record<string, unknown> = {
+            name: seriesDisplayName(series),
+            type: isBar ? 'bar' : isPoints ? 'scatter' : 'line',
             yAxisIndex: axisIndex,
             data: dataPoints,
-            showSymbol: series.show_points ?? true,
-            symbol: 'circle',
-            symbolSize: 6,
             label: {
-                show: series.show_values ?? false,
-                position: 'top' as const,
+                show: Boolean(series.show_values),
+                position: 'top',
+                fontSize: 10,
+                fontWeight: 600,
+                color: dark ? '#d1e1ef' : '#344f62',
+                formatter: (param: { value?: unknown }) => {
+                    const raw = Array.isArray(param.value)
+                        ? param.value[1]
+                        : param.value;
+
+                    return formatNumericValue(Number(raw), series.decimals);
+                },
             },
-            smooth: !isBar,
-            lineStyle: { width: series.stroke_width ?? 2, color: series.color },
+            labelLayout: {
+                hideOverlap: false,
+                moveOverlap: 'shiftY',
+            },
             itemStyle: { color: series.color },
-            areaStyle: isArea
-                ? { opacity: 0.2, color: series.color }
-                : undefined,
             markLine:
                 markLineData.length > 0
                     ? {
@@ -316,95 +552,222 @@ function renderChart() {
                       }
                     : undefined,
         };
+
+        if (isLine) {
+            baseSeries.showSymbol = series.show_points !== false;
+            baseSeries.symbol = 'circle';
+            baseSeries.symbolSize = 5;
+            baseSeries.smooth = series.smooth !== false;
+            baseSeries.smoothMonotone = 'x';
+            baseSeries.connectNulls = false;
+            baseSeries.lineStyle = {
+                width: series.stroke_width ?? 2.5,
+            };
+
+            if (isArea) {
+                baseSeries.areaStyle = { opacity: 0.2, color: series.color };
+            }
+        } else if (isPoints) {
+            baseSeries.symbol = 'circle';
+            baseSeries.symbolSize = 7;
+        } else if (isBar) {
+            baseSeries.barMaxWidth = 18;
+        }
+
+        return baseSeries;
     });
 
-    chart.setOption(
-        {
-            animation: false,
-            textStyle: {
-                fontFamily: "'Poppins', sans-serif",
-            },
-            tooltip: {
-                trigger: 'axis',
-                textStyle: {
-                    fontFamily: "'Poppins', sans-serif",
-                },
-                formatter: (params: unknown) => {
-                    const items = Array.isArray(params) ? params : [params];
+    const hasRight = axisMap.has('right');
+    const hasRight2 = axisMap.has('right2');
+    const hasTitle = Boolean(props.display?.title?.trim());
 
-                    if (!items.length) {
-                        return '';
+    const option: echarts.EChartsOption = {
+        animation: false,
+        backgroundColor: 'transparent',
+        textStyle: {
+            fontFamily: "Inter, 'Poppins', -apple-system, sans-serif",
+            color: inkColor,
+        },
+        title: hasTitle
+            ? {
+                  text: props.display?.title,
+                  left: 'center',
+                  top: 4,
+                  textStyle: {
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: inkColor,
+                  },
+              }
+            : undefined,
+        tooltip: {
+            trigger: 'axis',
+            backgroundColor: dark ? '#1d2e40' : '#fffefa',
+            borderColor: dark ? '#4d6780' : '#b6c9d5',
+            borderWidth: 1,
+            textStyle: {
+                color: inkColor,
+                fontSize: 11,
+            },
+            formatter: (params: unknown) => {
+                const items = Array.isArray(params) ? params : [params];
+
+                if (!items.length) {
+                    return '';
+                }
+
+                const first = items[0] as {
+                    axisValue?: number | string;
+                    value?: unknown;
+                };
+                const rawTime = Array.isArray(first.value)
+                    ? first.value[0]
+                    : first.axisValue;
+                const focusTime = new Date(
+                    rawTime as string | number,
+                ).getTime();
+                const maxGapMs = 3 * 3600 * 1000;
+
+                const header = `<div style="font-weight:700;color:${dark ? '#9bd3ff' : '#315c79'};padding-bottom:6px;margin-bottom:5px;border-bottom:1px solid ${gridColor};">${escapeHtml(formatTooltipDateTime(rawTime as string | number))}</div>`;
+
+                const rows = props.series.map((s) => {
+                    let bestPoint: { timestamp: string; value: number } | null =
+                        null;
+                    let bestGap = Number.POSITIVE_INFINITY;
+
+                    for (const pt of s.data) {
+                        const ptTime = new Date(pt.timestamp).getTime();
+                        const gap = Math.abs(ptTime - focusTime);
+
+                        if (gap < bestGap) {
+                            bestGap = gap;
+                            bestPoint = pt;
+                        }
                     }
 
-                    const first = items[0] as {
-                        axisValue?: number | string;
-                        value?: unknown;
-                    };
-                    const rawTime = Array.isArray(first.value)
-                        ? first.value[0]
-                        : first.axisValue;
-                    const header = `<div style="font-weight:600;margin-bottom:4px;">Data/Hora: ${formatTooltipDateTime(rawTime as number | string)}</div>`;
+                    const matched = bestPoint !== null && bestGap <= maxGapMs;
+                    const limits = effectiveLimitBounds(s);
+                    const belowMin =
+                        matched &&
+                        limits.min !== null &&
+                        bestPoint!.value < limits.min;
+                    const aboveMax =
+                        matched &&
+                        limits.max !== null &&
+                        bestPoint!.value > limits.max;
+                    const deviationText = belowMin
+                        ? 'Abaixo do mínimo'
+                        : aboveMax
+                          ? 'Acima do máximo'
+                          : '';
 
-                    const lines = items.map((item: any) => {
-                        const val = Array.isArray(item.value)
-                            ? item.value[1]
-                            : item.value;
-                        const matchedSeries =
-                            props.series[item.seriesIndex ?? 0];
-                        const unit = matchedSeries?.unit
-                            ? ` ${matchedSeries.unit}`
-                            : '';
+                    const valText = matched
+                        ? `${formatNumericValue(bestPoint!.value, s.decimals)}${s.unit ? ` ${s.unit}` : ''}`
+                        : 'Sem registro próximo';
+                    const timeLabel = matched
+                        ? new Date(bestPoint!.timestamp).toLocaleTimeString(
+                              'pt-BR',
+                              { hour: '2-digit', minute: '2-digit' },
+                          )
+                        : '';
+                    const catPart = s.category ? ` (${s.category})` : '';
 
-                        return `<div>${item.marker ?? ''} <span>${item.seriesName}:</span> <strong>${formatNumericValue(Number(val))}${unit}</strong></div>`;
-                    });
+                    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 0;">
+                        <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                            <span style="width:8px;height:8px;border-radius:50%;background:${escapeHtml(s.color)};display:inline-block;flex:none;"></span>
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;">${escapeHtml(s.label)}${escapeHtml(catPart)}</div>
+                                <div style="font-size:10px;color:${mutedColor};">${escapeHtml(s.system_name ?? '')}${timeLabel ? ` · ${timeLabel}` : ''}</div>
+                            </div>
+                        </div>
+                        <div style="text-align:right;white-space:nowrap;">
+                            <strong style="color:${belowMin || aboveMax ? alertRed : inkColor};">${escapeHtml(valText)}</strong>
+                            ${deviationText ? `<div style="font-size:10px;font-weight:700;color:${alertRed};">${deviationText}</div>` : ''}
+                        </div>
+                    </div>`;
+                });
 
-                    return header + lines.join('');
-                },
+                return header + rows.join('');
             },
-            legend: { type: 'scroll', top: 0 },
-            grid: { left: 56, right: 56, top: 36, bottom: 58 },
-            xAxis: {
-                type: 'time',
-                axisLabel: {
-                    formatter: (value: number) => formatAxisDate(value),
-                },
-            },
-            yAxis: yAxis.length > 0 ? yAxis : [{ type: 'value', min: 0 }],
-            dataZoom: [
-                {
-                    type: 'inside',
-                    zoomLock: true,
-                    zoomOnMouseWheel: false,
-                    moveOnMouseWheel: false,
-                    preventDefaultMouseMove: false,
-                },
-                { type: 'slider', height: 18, bottom: 10 },
-            ],
-            series: renderedSeries,
         },
-        true,
-    );
+        legend: showLegend
+            ? {
+                  show: true,
+                  type: 'scroll',
+                  bottom: 2,
+                  left: 12,
+                  right: 12,
+                  textStyle: {
+                      color: dark ? '#c9dbea' : '#304c60',
+                      fontSize: 11,
+                  },
+              }
+            : { show: false },
+        grid: {
+            left: 72,
+            right: hasRight2 ? 156 : hasRight ? 78 : 26,
+            top: hasTitle ? 42 : 20,
+            bottom: showLegend ? (showXTime ? 76 : 64) : showXTime ? 46 : 34,
+        },
+        xAxis: {
+            type: 'time',
+            splitNumber: xSplitNumber,
+            axisLine: { lineStyle: { color: dark ? '#4d657c' : '#bfccd6' } },
+            axisLabel: {
+                color: mutedColor,
+                fontSize: 10,
+                formatter: (value: number) => formatAxisDate(value, showXTime),
+            },
+            splitLine: {
+                show: true,
+                lineStyle: { color: dark ? '#223243' : '#f0f3f7' },
+            },
+        },
+        yAxis:
+            yAxis.length > 0
+                ? yAxis
+                : [
+                      {
+                          type: 'value',
+                          min: 0,
+                          splitLine: { lineStyle: { color: gridColor } },
+                      },
+                  ],
+        visualMap: visualMaps.length > 0 ? visualMaps : undefined,
+        series: renderedSeries as echarts.SeriesOption[],
+    };
+
+    chart.setOption(option, true);
 }
 
-watch(() => [props.series, props.axes], renderChart, { deep: true });
+watch(() => [props.series, props.axes, props.display], renderChart, {
+    deep: true,
+});
 
 onMounted(() => {
     renderChart();
     resizeObserver = new ResizeObserver(() => chart?.resize());
-    resizeObserver.observe(chartElement.value!);
+
+    if (chartElement.value) {
+        resizeObserver.observe(chartElement.value);
+    }
+
+    if (typeof MutationObserver !== 'undefined') {
+        themeObserver = new MutationObserver(() => renderChart());
+        themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class'],
+        });
+    }
 });
 
 onBeforeUnmount(() => {
     resizeObserver?.disconnect();
+    themeObserver?.disconnect();
     chart?.dispose();
 });
 </script>
 
 <template>
-    <div
-        ref="chartElement"
-        class="w-full"
-        :style="{ height: `${height}px` }"
-        data-report-chart-renderer
-    />
+    <div ref="chartElement" class="w-full" :style="{ height: `${height}px` }" />
 </template>

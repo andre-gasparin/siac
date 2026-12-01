@@ -1055,7 +1055,8 @@ class ConsolidatedReportService
         }
 
         $parameters = $parameterQuery
-            ->get(['id', 'name', 'unit', 'decimals', 'alert_1_min', 'alert_1_max'])
+            ->with('monitoredSystem:id,name')
+            ->get(['id', 'monitored_system_id', 'name', 'unit', 'tag', 'category', 'decimals', 'alert_1_min', 'alert_1_max'])
             ->keyBy('id');
 
         if ($strict && $parameters->count() !== $parameterIds->count()) {
@@ -1099,22 +1100,26 @@ class ConsolidatedReportService
                     ? (bool) $config['show_limits']
                     : ($hasCustomLimits || $index === 0);
 
-                $resolvedMin = null;
-                $resolvedMax = null;
-
-                if ($showLimits) {
-                    $resolvedMin = $parameter->alert_1_min !== null ? (float) $parameter->alert_1_min : null;
-                    $resolvedMax = $parameter->alert_1_max !== null ? (float) $parameter->alert_1_max : null;
-                }
+                $parameterMin = $parameter->alert_1_min !== null ? (float) $parameter->alert_1_min : null;
+                $parameterMax = $parameter->alert_1_max !== null ? (float) $parameter->alert_1_max : null;
+                $resolvedMin = $showLimits ? $parameterMin : null;
+                $resolvedMax = $showLimits ? $parameterMax : null;
 
                 return [
                     ...$config,
                     'color' => $resolvedColors[$index],
                     'label' => $config['label'] ?? $parameter->name,
+                    'system_name' => $parameter->monitoredSystem?->name ?? ($config['system_name'] ?? null),
+                    'category' => $parameter->category?->value,
+                    'tag' => $parameter->tag,
+                    'decimals' => $parameter->decimals ?? 2,
                     'unit' => $parameter->unit,
                     'min_val' => $resolvedMin,
                     'max_val' => $resolvedMax,
+                    'parameter_min' => $parameterMin,
+                    'parameter_max' => $parameterMax,
                     'show_limits' => $showLimits,
+                    'smooth' => array_key_exists('smooth', $config) ? (bool) $config['smooth'] : (($config['chart_type'] ?? 'line') === 'line'),
                     'data' => $values->get($parameter->id, collect())->map(fn (ParameterValue $value): array => [
                         'timestamp' => $value->measured_at->toIso8601String(),
                         'formatted_time' => $value->measured_at->format('d/m H:i'),

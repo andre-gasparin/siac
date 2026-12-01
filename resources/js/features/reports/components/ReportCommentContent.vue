@@ -311,6 +311,7 @@ watch(
                     :series="getChartSeries(segment.chartId)"
                     :height="segment.height"
                     :axes="segment.config?.axes"
+                    :display="segment.config?.display"
                 />
                 <p
                     v-else-if="!loadingCharts[segment.chartId]"

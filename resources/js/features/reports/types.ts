@@ -1,6 +1,10 @@
 import type {
     ChartAxesConfig,
+    ChartAxisPosition,
+    ChartDensity,
+    ChartDisplayOptions,
     ChartSeries,
+    ChartSeriesType,
 } from '@/shared/components/charts/EChartRenderer.vue';
 
 export interface ReportSystem {
@@ -15,7 +19,10 @@ export interface ReportParameter {
     name: string;
     code?: string | null;
     tag?: string | null;
+    category?: string | null;
     unit?: string | null;
+    decimals?: number;
+    system_sort_order?: number;
     alert_1_min?: number | null;
     alert_1_max?: number | null;
     system_name?: string;
@@ -64,17 +71,26 @@ export interface ReportChartAxisConfig {
 export interface ReportChartAxesConfig {
     left?: ReportChartAxisConfig;
     right?: ReportChartAxisConfig;
+    right2?: ReportChartAxisConfig;
 }
 
 export interface ReportChartSeriesConfig {
     parameter_id: number;
     label: string;
-    chart_type: 'line' | 'bar' | 'area';
+    system_name?: string | null;
+    category?: string | null;
+    unit?: string | null;
+    tag?: string | null;
+    decimals?: number;
+    chart_type: ChartSeriesType;
     color: string;
     stroke_width: number;
-    axis_position: 'left' | 'right';
+    axis_position: ChartAxisPosition;
+    smooth?: boolean;
     min_val?: number | null;
     max_val?: number | null;
+    parameter_min?: number | null;
+    parameter_max?: number | null;
     show_limits?: boolean;
     show_points: boolean;
     show_values: boolean;
@@ -83,11 +99,14 @@ export interface ReportChartSeriesConfig {
 export interface ReportChartConfig {
     id: string;
     title: string;
+    manualTitle?: boolean;
     height: number;
     startDate: string;
     endDate: string;
     teamSlug: string;
+    originFavoriteId?: number | null;
     axes?: ChartAxesConfig | null;
+    display?: ChartDisplayOptions | null;
     series: ReportChartSeriesConfig[];
 }
 
@@ -95,11 +114,17 @@ export interface ChartFavoriteSeries {
     id?: number;
     parameter_id: number;
     system_name: string;
+    system_sort_order?: number;
     label: string;
-    chart_type: 'line' | 'bar' | 'area';
+    category?: string | null;
+    unit?: string | null;
+    tag?: string | null;
+    decimals?: number;
+    chart_type: ChartSeriesType;
     color: string;
     stroke_width: number;
-    axis_position: 'left' | 'right';
+    axis_position: ChartAxisPosition;
+    smooth?: boolean;
     min_val: number | null;
     max_val: number | null;
     parameter_min?: number | null;
@@ -109,13 +134,47 @@ export interface ChartFavoriteSeries {
     show_values: boolean;
 }
 
+export interface ChartFavoriteTemplateOptions {
+    height?: number;
+    title?: string | null;
+    manual_title?: boolean;
+    legend?: boolean;
+    x_density?: ChartDensity;
+    y_density?: ChartDensity;
+    show_x_time?: boolean;
+}
+
 export interface ChartFavoriteTemplate {
     id: number;
     name: string;
     is_favorite: boolean;
-    options?: { height?: number } | null;
+    version: number;
+    created_at?: string | null;
+    created_by?: string | null;
+    updated_at?: string | null;
+    updated_by?: string | null;
+    options?: ChartFavoriteTemplateOptions | null;
     axes?: ReportChartAxesConfig | null;
     series: ChartFavoriteSeries[];
+}
+
+export interface ChartFavoriteVersionEntry {
+    id: number;
+    version: number;
+    action: string;
+    saved_at: string | null;
+    saved_by: string | null;
+}
+
+export interface ChartFavoriteHistoryResponse {
+    id: number;
+    name: string;
+    version: number;
+    created_at: string | null;
+    created_by: string | null;
+    updated_at: string | null;
+    updated_by: string | null;
+    versions: ChartFavoriteVersionEntry[];
 }
 
 export interface RowObservation {

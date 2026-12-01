@@ -37,6 +37,7 @@ class ParameterSearchController extends Controller
                         $sub->where('parameters.name', 'like', "%{$word}%")
                             ->orWhere('parameters.code', 'like', "%{$word}%")
                             ->orWhere('parameters.tag', 'like', "%{$word}%")
+                            ->orWhere('parameters.category', 'like', "%{$word}%")
                             ->orWhere('monitored_systems.name', 'like', "%{$word}%");
                     });
                 }
@@ -57,9 +58,11 @@ class ParameterSearchController extends Controller
                 'monitored_system_id' => $param->monitored_system_id,
                 'name' => $param->name,
                 'system_name' => $systemName,
+                'system_sort_order' => $param->monitoredSystem?->sort_order ?? 999999,
                 'display_name' => $displayName,
                 'code' => $param->code,
                 'tag' => $param->tag,
+                'category' => $param->category?->value,
                 'unit' => $param->unit,
                 'decimals' => $param->decimals,
                 'alert_1_min' => $param->alert_1_min,

@@ -73,11 +73,14 @@ export const ReportChart = Node.create({
         return {
             id: { default: '' },
             title: { default: 'Gráfico' },
-            height: { default: 300 },
+            manualTitle: { default: false },
+            height: { default: 340 },
             startDate: { default: '' },
             endDate: { default: '' },
             teamSlug: { default: '' },
+            originFavoriteId: { default: null },
             axes: { default: null },
+            display: { default: null },
             series: { default: [] },
         };
     },
