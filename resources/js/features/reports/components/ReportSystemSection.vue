@@ -6,11 +6,13 @@ import {
     Layers,
     Loader2,
     MessageSquareText,
+    Pencil,
     Table,
     X,
 } from '@lucide/vue';
 import { onClickOutside } from '@vueuse/core';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import ReportCommentContent from '@/features/reports/components/ReportCommentContent.vue';
 import ReportDataTable from '@/features/reports/components/ReportDataTable.vue';
 import ReportEditorLauncher from '@/features/reports/components/ReportEditorLauncher.vue';
 import {
@@ -171,7 +173,10 @@ watch(
         }
 
         isBlockOpen.value = true;
-        isEditing.value = !isSaved.value;
+
+        if (!isEditing.value) {
+            isEditing.value = !isSaved.value;
+        }
 
         if (mode === 'both') {
             isTableOpen.value = true;
@@ -266,6 +271,19 @@ const headerStatusBorderClass = computed(() => {
 
 const memberRows = computed(() => [props.system, ...props.groupedChildren]);
 const isGrouped = computed(() => props.groupedChildren.length > 0);
+const hasRenderableComment = computed(() => {
+    const comment = props.system.item?.comment;
+
+    if (!comment) {
+        return false;
+    }
+
+    return (
+        comment.replace(/<[^>]+>/g, '').trim().length > 0 ||
+        comment.includes('data-report-chart') ||
+        comment.includes('<img')
+    );
+});
 
 const observationsCount = computed(() => {
     if (!props.systemData?.rows) {
@@ -329,10 +347,13 @@ function handleHeaderKeydown(event: KeyboardEvent): void {
     }
 }
 
-function handleEditorInput(): void {
-    if (!isEditing.value) {
-        isEditing.value = true;
+function startEditing(): void {
+    if (!props.system.item?.show_data_results) {
+        emit('toggleSystem', props.system, true);
     }
+
+    isBlockOpen.value = true;
+    isEditing.value = true;
 }
 
 function handleSaved(savedItem: ReportPhrase | null): void {
@@ -344,7 +365,7 @@ function handleCancelEditing(): void {
     isEditing.value = false;
     isGroupPickerOpen.value = false;
 
-    if (!props.isLateralMode) {
+    if (!props.isLateralMode && !isSaved.value) {
         isBlockOpen.value = false;
     }
 }
@@ -375,11 +396,13 @@ function confirmInlineGroup(): void {
 
     emit('groupTarget', props.system, Number(selectedTargetSystemId.value));
     selectedTargetSystemId.value = '';
-    isGroupPickerOpen.value = false;
 }
 
 function handleUngroupMember(member: SystemSection): void {
-    isGroupPickerOpen.value = false;
+    if (member.id === props.system.id) {
+        return;
+    }
+
     emit('ungroupMember', member);
 }
 </script>
@@ -559,92 +582,108 @@ function handleUngroupMember(member: SystemSection): void {
                         </p>
                     </div>
 
-                    <!-- Ações de Apresentação e Agrupamento -->
-                    <div
-                        v-if="systemStatus !== 'disabled'"
-                        data-test="system-block-actions"
-                        class="flex flex-wrap items-center gap-2"
-                    >
+                    <!-- Ações de Apresentação, Agrupamento e Edição -->
+                    <div class="flex flex-wrap items-center gap-2">
                         <div
-                            class="flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 shadow-2xs transition-opacity"
-                            :class="isTogglingHideData ? 'opacity-80' : ''"
-                            :title="
-                                isTableVisibleInFinalReport
-                                    ? 'Ativo: tabela visível no relatório final do usuário. Desative para ocultar apenas no relatório do usuário.'
-                                    : 'Desativado: tabela oculta no relatório final do usuário (continua visível nesta tela).'
-                            "
-                            @click.stop
+                            v-if="systemStatus !== 'disabled'"
+                            data-test="system-block-actions"
+                            class="flex flex-wrap items-center gap-2"
                         >
-                            <button
-                                :id="`show-table-slider-${system.id}`"
-                                type="button"
-                                role="switch"
-                                :aria-checked="isTableVisibleInFinalReport"
-                                :aria-busy="isTogglingHideData || undefined"
-                                :disabled="isTogglingHideData"
-                                data-test="toggle-hide-data-slider"
-                                class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:ring-2 focus:ring-ring focus:ring-offset-1 focus:outline-hidden"
-                                :class="[
+                            <div
+                                class="flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 shadow-2xs transition-opacity"
+                                :class="isTogglingHideData ? 'opacity-80' : ''"
+                                :title="
                                     isTableVisibleInFinalReport
-                                        ? 'bg-emerald-600'
-                                        : 'bg-muted-foreground/30',
-                                    isTogglingHideData
-                                        ? 'cursor-wait opacity-70'
-                                        : 'cursor-pointer',
-                                ]"
-                                @click="emit('toggleHideData', system)"
-                            >
-                                <span
-                                    aria-hidden="true"
-                                    class="pointer-events-none inline-block size-3 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out"
-                                    :class="
-                                        isTableVisibleInFinalReport
-                                            ? 'translate-x-3'
-                                            : 'translate-x-0'
-                                    "
-                                />
-                            </button>
-                            <label
-                                :for="`show-table-slider-${system.id}`"
-                                class="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground select-none"
-                                :class="
-                                    isTogglingHideData
-                                        ? 'cursor-wait'
-                                        : 'cursor-pointer'
+                                        ? 'Ativo: tabela visível no relatório final do usuário. Desative para ocultar apenas no relatório do usuário.'
+                                        : 'Desativado: tabela oculta no relatório final do usuário (continua visível nesta tela).'
                                 "
+                                @click.stop
                             >
-                                <span>Tabela inicialmente visível</span>
-                                <Loader2
-                                    v-if="isTogglingHideData"
-                                    data-test="hide-data-loading"
-                                    class="size-3 animate-spin text-muted-foreground"
+                                <button
+                                    :id="`show-table-slider-${system.id}`"
+                                    type="button"
+                                    role="switch"
+                                    :aria-checked="isTableVisibleInFinalReport"
+                                    :aria-busy="isTogglingHideData || undefined"
+                                    :disabled="isTogglingHideData"
+                                    data-test="toggle-hide-data-slider"
+                                    class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:ring-2 focus:ring-ring focus:ring-offset-1 focus:outline-hidden"
+                                    :class="[
+                                        isTableVisibleInFinalReport
+                                            ? 'bg-emerald-600'
+                                            : 'bg-muted-foreground/30',
+                                        isTogglingHideData
+                                            ? 'cursor-wait opacity-70'
+                                            : 'cursor-pointer',
+                                    ]"
+                                    @click="emit('toggleHideData', system)"
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        class="pointer-events-none inline-block size-3 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out"
+                                        :class="
+                                            isTableVisibleInFinalReport
+                                                ? 'translate-x-3'
+                                                : 'translate-x-0'
+                                        "
+                                    />
+                                </button>
+                                <label
+                                    :for="`show-table-slider-${system.id}`"
+                                    class="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground select-none"
+                                    :class="
+                                        isTogglingHideData
+                                            ? 'cursor-wait'
+                                            : 'cursor-pointer'
+                                    "
+                                >
+                                    <span>Tabela inicialmente visível</span>
+                                    <Loader2
+                                        v-if="isTogglingHideData"
+                                        data-test="hide-data-loading"
+                                        class="size-3 animate-spin text-muted-foreground"
+                                    />
+                                </label>
+                            </div>
+
+                            <button
+                                v-if="canGroup || isGrouped"
+                                ref="groupButtonRef"
+                                type="button"
+                                data-test="toggle-inline-group"
+                                :aria-expanded="isGroupPickerOpen"
+                                class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition"
+                                :class="
+                                    isGroupPickerOpen
+                                        ? 'border-primary/40 bg-primary/10 text-primary'
+                                        : 'border-border bg-card text-foreground hover:bg-accent'
+                                "
+                                :title="
+                                    isGrouped
+                                        ? 'Alterar composição do agrupamento'
+                                        : 'Agrupar com outro sistema'
+                                "
+                                @click.stop="toggleGroupPicker"
+                            >
+                                <Layers
+                                    class="size-3.5 text-muted-foreground"
                                 />
-                            </label>
+                                <span>{{
+                                    isGrouped ? 'Agrupamento' : 'Agrupar'
+                                }}</span>
+                            </button>
                         </div>
 
                         <button
-                            v-if="canGroup || isGrouped"
-                            ref="groupButtonRef"
+                            v-if="!isEditing"
                             type="button"
-                            data-test="toggle-inline-group"
-                            :aria-expanded="isGroupPickerOpen"
-                            class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition"
-                            :class="
-                                isGroupPickerOpen
-                                    ? 'border-primary/40 bg-primary/10 text-primary'
-                                    : 'border-border bg-card text-foreground hover:bg-accent'
-                            "
-                            :title="
-                                isGrouped
-                                    ? 'Alterar composição do agrupamento'
-                                    : 'Agrupar com outro sistema'
-                            "
-                            @click.stop="toggleGroupPicker"
+                            data-test="edit-system-comment"
+                            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-foreground shadow-2xs transition hover:bg-accent"
+                            title="Editar considerações deste sistema"
+                            @click.stop="startEditing"
                         >
-                            <Layers class="size-3.5 text-muted-foreground" />
-                            <span>{{
-                                isGrouped ? 'Agrupamento' : 'Agrupar'
-                            }}</span>
+                            <Pencil class="size-3.5 text-muted-foreground" />
+                            <span>Editar</span>
                         </button>
                     </div>
                 </div>
@@ -667,28 +706,24 @@ function handleUngroupMember(member: SystemSection): void {
                                     : 'Agrupar sistemas'
                             }}
                         </span>
-                        <label
-                            class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+                        <select
+                            ref="groupSelectRef"
+                            v-model="selectedTargetSystemId"
+                            aria-label="Selecionar sistema para agrupar"
+                            data-test="inline-group-target-select"
+                            class="h-8 max-w-[300px] min-w-[210px] rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs focus:ring-2 focus:ring-primary/40 focus:outline-hidden"
                         >
-                            <span>Sistema:</span>
-                            <select
-                                ref="groupSelectRef"
-                                v-model="selectedTargetSystemId"
-                                data-test="inline-group-target-select"
-                                class="h-8 max-w-[300px] min-w-[210px] rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs focus:ring-2 focus:ring-primary/40 focus:outline-hidden"
+                            <option value="" disabled>
+                                Selecione um sistema...
+                            </option>
+                            <option
+                                v-for="target in availableGroupTargets"
+                                :key="target.id"
+                                :value="target.id"
                             >
-                                <option value="" disabled>
-                                    Selecione um sistema...
-                                </option>
-                                <option
-                                    v-for="target in availableGroupTargets"
-                                    :key="target.id"
-                                    :value="target.id"
-                                >
-                                    {{ target.label }}
-                                </option>
-                            </select>
-                        </label>
+                                {{ target.label }}
+                            </option>
+                        </select>
                         <div class="flex flex-col items-start gap-1.5">
                             <button
                                 type="button"
@@ -723,34 +758,50 @@ function handleUngroupMember(member: SystemSection): void {
                             Retirar do agrupamento
                         </span>
                         <div class="flex flex-col items-stretch gap-1.5">
-                            <button
+                            <template
                                 v-for="member in memberRows"
                                 :key="member.id"
-                                type="button"
-                                data-test="ungroup-member-button"
-                                :disabled="isGrouping"
-                                :title="`Desagrupar ${member.name}`"
-                                class="flex max-w-[340px] min-w-[230px] items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-xs font-medium text-foreground shadow-2xs transition hover:border-red-300 hover:bg-muted/50 disabled:opacity-50"
-                                @click="handleUngroupMember(member)"
                             >
-                                <span class="truncate">{{ member.name }}</span>
-                                <span
-                                    aria-hidden="true"
-                                    class="grid size-5 shrink-0 place-items-center rounded bg-[#ffe5e6] text-[#b6222b] dark:bg-[#663139] dark:text-[#ffb0b5]"
+                                <div
+                                    v-if="member.id === system.id"
+                                    data-test="group-base-member"
+                                    class="flex max-w-[340px] min-w-[230px] items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-xs font-medium text-foreground shadow-2xs"
                                 >
-                                    <X class="size-3.5" />
-                                </span>
-                            </button>
+                                    <span class="truncate">{{
+                                        member.name
+                                    }}</span>
+                                    <span
+                                        class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                                    >
+                                        Base
+                                    </span>
+                                </div>
+                                <button
+                                    v-else
+                                    type="button"
+                                    data-test="ungroup-member-button"
+                                    :disabled="isGrouping"
+                                    :title="`Desagrupar ${member.name}`"
+                                    class="flex max-w-[340px] min-w-[230px] items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-xs font-medium text-foreground shadow-2xs transition hover:border-red-300 hover:bg-muted/50 disabled:opacity-50"
+                                    @click="handleUngroupMember(member)"
+                                >
+                                    <span class="truncate">{{
+                                        member.name
+                                    }}</span>
+                                    <span
+                                        aria-hidden="true"
+                                        class="grid size-5 shrink-0 place-items-center rounded bg-[#ffe5e6] text-[#b6222b] dark:bg-[#663139] dark:text-[#ffb0b5]"
+                                    >
+                                        <X class="size-3.5" />
+                                    </span>
+                                </button>
+                            </template>
                         </div>
                     </div>
                 </div>
 
-                <!-- Corpo das Considerações (RichText sempre aberto quando o sistema é expandido) -->
-                <div
-                    class="min-w-0 p-3.5 lg:p-4"
-                    @input="handleEditorInput"
-                    @paste="handleEditorInput"
-                >
+                <!-- Corpo das Considerações (Editor quando em edição; Preview quando salvo/fechado) -->
+                <div v-if="isEditing" class="min-w-0 p-3.5 lg:p-4">
                     <ReportEditorLauncher
                         :current-team="currentTeam"
                         :systems="systems"
@@ -769,6 +820,25 @@ function handleUngroupMember(member: SystemSection): void {
                             (dirty) => emit('dirtyChange', system.id, dirty)
                         "
                     />
+                </div>
+                <div
+                    v-else
+                    data-test="system-comment-preview"
+                    class="min-w-0 p-3.5 lg:p-4"
+                >
+                    <ReportCommentContent
+                        v-if="hasRenderableComment"
+                        :html="system.item!.comment!"
+                        :document="system.item!.document"
+                        :charts="system.item!.charts"
+                        :team-slug="currentTeam.slug"
+                    />
+                    <p
+                        v-else
+                        class="rounded-lg border border-dashed border-border/80 p-4 text-xs text-muted-foreground"
+                    >
+                        Nenhuma consideração registrada para este sistema.
+                    </p>
                 </div>
             </div>
 

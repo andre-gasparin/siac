@@ -20,13 +20,8 @@ import type {
     ChartDisplayOptions,
     ChartSeries,
 } from '@/shared/components/charts/EChartRenderer.vue';
-import {
-    QUICK_PERIOD_DAYS,
-    formatPtBrDate
-    
-    
-} from './chartBuilderHelpers';
-import type {ChartWarningResult, EditableSeries} from './chartBuilderHelpers';
+import { QUICK_PERIOD_DAYS, formatPtBrDate } from './chartBuilderHelpers';
+import type { ChartWarningResult, EditableSeries } from './chartBuilderHelpers';
 
 const props = defineProps<{
     isEditingExisting: boolean;

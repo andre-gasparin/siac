@@ -1,4 +1,8 @@
 import type {
+    DeliveryHistoryEntry,
+    ReportRecipientItem,
+} from '@/features/reports/components/ReportRecipientsModal.vue';
+import type {
     ChartAxesConfig,
     ChartAxisPosition,
     ChartDensity,
@@ -6,6 +10,7 @@ import type {
     ChartSeries,
     ChartSeriesType,
 } from '@/shared/components/charts/EChartRenderer.vue';
+import type { Team } from '@/shared/types';
 
 export interface ReportSystem {
     id: number;
@@ -234,3 +239,73 @@ export interface QuickCommentPayload {
 }
 
 export type ParameterCategoryCode = 'ON' | 'LAB' | 'OP' | 'CALC' | 'PORT';
+
+export interface ReportShowItem {
+    id: number;
+    parent_report_item_id?: number | null;
+    parent_monitored_system_id?: number | null;
+    show_data_results: boolean;
+    hide_data: boolean;
+    is_stopped: boolean;
+    comment: string | null;
+    document?: Record<string, unknown> | null;
+    charts?: Record<string, ChartSeries[]>;
+    updated_at: string;
+    comments: Array<{
+        id: number;
+        author: string;
+        body: string;
+        is_consucal: boolean;
+        created_at: string;
+    }>;
+    suggestions: Array<{
+        id: number;
+        mode: 'normal' | 'proofread';
+        original_text: string;
+        replacement_text: string;
+        reason: string | null;
+    }>;
+}
+
+export interface ReportShowSystemSection {
+    id: number;
+    name: string;
+    sort_order: number;
+    default_hide_data?: boolean;
+    item: ReportShowItem | null;
+}
+
+export interface ReportShowProps {
+    report: {
+        id: number;
+        title: string;
+        status: string;
+        date_reference: string;
+        finished_at: string | null;
+        emailed_at: string | null;
+        email_count: number;
+    };
+    issuerName?: string | null;
+    dataCountsBySystem?: Record<number, number>;
+    systems: ReportShowSystemSection[];
+    recipients: ReportRecipientItem[];
+    deliveryHistory?: DeliveryHistoryEntry[];
+    intendedRecipients: Array<{
+        user_id: number;
+        name: string;
+        email: string;
+        recipient_id: number | null;
+        last_sent_at: string | null;
+        send_count: number;
+    }>;
+    activities: Array<{
+        id: number;
+        action: string;
+        actor: string;
+        metadata: Record<string, unknown> | null;
+        created_at: string;
+    }>;
+    currentTeam: Team;
+    activeRecipientsCount?: number;
+    existingReportsByDate?: Record<string, number>;
+}

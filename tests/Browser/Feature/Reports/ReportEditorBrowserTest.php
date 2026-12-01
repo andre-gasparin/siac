@@ -4,6 +4,7 @@ use App\Models\MonitoredSystem;
 use App\Models\Parameter;
 use App\Models\ParameterValue;
 use App\Models\Report;
+use App\Models\ReportCommentTemplate;
 use App\Models\ReportItem;
 use App\Models\Team;
 use App\Models\User;
@@ -192,11 +193,14 @@ test('report show page supports card header status borders, sidebar dots, report
     expect($defaultSwatches['text'])->toBe('rgb(236, 72, 153)')
         ->and($defaultSwatches['highlight'])->toBe('rgb(254, 205, 211)');
 
-    // Type and apply pink formatting, then save -> green left border
+    // Type and apply pink formatting, then save -> green left border, editor hidden, preview + Edit button visible
     $page->click('[data-test="report-editor-content"]')
         ->type('[data-test="report-editor-content"]', 'Texto rosa')
         ->click('[data-test="apply-text-color"]')
         ->click('[data-test="save-report"]')
+        ->assertNotPresent('[data-test="save-report"]')
+        ->assertPresent('[data-test="system-comment-preview"]')
+        ->assertPresent('[data-test="edit-system-comment"]')
         ->assertSee('Texto rosa')
         ->assertPresent('[data-test="system-block-actions"]');
 
@@ -357,7 +361,7 @@ test('report show supports inline grouping that brings target system in, stacked
         ->assertPresent('[data-test="inline-group-picker"]')
         ->select('[data-test="inline-group-target-select"]', (string) $systemB->id)
         ->click('[data-test="confirm-inline-group"]')
-        ->assertNotPresent('[data-test="inline-group-picker"]')
+        ->assertPresent('[data-test="inline-group-picker"]')
         ->assertSee('Sistemas agrupados · 2 sistemas')
         ->assertSee('Texto salvo A')
         ->assertSee('Texto salvo B');
@@ -381,4 +385,358 @@ test('report show supports inline grouping that brings target system in, stacked
         ->assertPresent('[data-test="resend-report"]')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
+});
+
+test('report show hides editor after save or save and advance, shows preview with Editar button, and opens editor directly on new systems', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $savedSystem = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Salvo',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    $newSystem = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Novo',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+    $nextNewSystem = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Próximo Sistema Novo',
+        'sort_order' => 3,
+        'is_active' => true,
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    ReportItem::create([
+        'team_id' => $team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $savedSystem->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Comentário inicial salvo</p>',
+    ]);
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='system-comment-preview']")
+        ->assertSeeIn("[data-report-system-id='{$savedSystem->id}'] [data-test='system-comment-preview']", 'Comentário inicial salvo')
+        ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='edit-system-comment']")
+        ->assertNotPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='save-report']");
+
+    // Clicking "Editar" reopens the editor and clicking "Salvar" returns to preview
+    $page->click("[data-report-system-id='{$savedSystem->id}'] [data-test='edit-system-comment']")
+        ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='save-report']")
+        ->assertNotPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='edit-system-comment']")
+        ->click("[data-report-system-id='{$savedSystem->id}'] [data-test='report-editor-content']")
+        ->type("[data-report-system-id='{$savedSystem->id}'] [data-test='report-editor-content']", ' atualizado')
+        ->click("[data-report-system-id='{$savedSystem->id}'] [data-test='save-report']")
+        ->assertNotPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='save-report']")
+        ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='system-comment-preview']")
+        ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='edit-system-comment']")
+        ->assertSeeIn("[data-report-system-id='{$savedSystem->id}'] [data-test='system-comment-preview']", 'atualizado');
+
+    // Clicking the title of a new system opens the editor directly
+    $page->click("[data-report-system-id='{$newSystem->id}'] > header")
+        ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='save-report']")
+        ->assertNotPresent("[data-report-system-id='{$newSystem->id}'] [data-test='edit-system-comment']")
+        ->click("[data-report-system-id='{$newSystem->id}'] [data-test='report-editor-content']")
+        ->type("[data-report-system-id='{$newSystem->id}'] [data-test='report-editor-content']", 'Novo comentário salvo')
+        ->click("[data-report-system-id='{$newSystem->id}'] [data-test='save-and-advance-report']")
+        ->assertNotPresent("[data-report-system-id='{$newSystem->id}'] [data-test='save-report']")
+        ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='system-comment-preview']")
+        ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='edit-system-comment']")
+        ->assertSeeIn("[data-report-system-id='{$newSystem->id}'] [data-test='system-comment-preview']", 'Novo comentário salvo')
+        ->assertPresent("[data-report-system-id='{$nextNewSystem->id}'] [data-test='save-report']")
+        ->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
+});
+
+test('quick comment modal separates saved comment selection from template management CRUD', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Cloro',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Cloro Livre',
+        'unit' => 'mg/L',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $existingTemplate = ReportCommentTemplate::factory()->create([
+        'created_by' => $admin->id,
+        'status' => 'success',
+        'parameter_names' => ['Cloro Livre'],
+        'body' => 'dentro da faixa ideal.',
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório Rápido',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->click("[data-report-system-id='{$system->id}'] > header")
+        ->click('[data-test="open-quick-comment"]')
+        ->assertPresent('[data-test="quick-comment-modal"]')
+        ->assertPresent('[data-test="quick-comment-select"]')
+        ->assertNotPresent('[data-test="quick-comment-manager"]')
+        ->assertNotPresent('[data-test="quick-comment-form"]');
+
+    // Search and select an existing saved comment, preview it, and submit to editor
+    $page->click('[data-test="quick-comment-select"]')
+        ->assertPresent('[data-test="quick-comment-menu"]')
+        ->type('[data-test="quick-comment-search"]', 'faixa ideal')
+        ->click("[data-test='quick-comment-option-{$existingTemplate->id}']")
+        ->assertPresent('[data-test="quick-comment-preview"]')
+        ->assertSeeIn('[data-test="quick-comment-preview"]', 'Cloro Livre: dentro da faixa ideal.')
+        ->click('[data-test="quick-comment-submit"]')
+        ->assertNotPresent('[data-test="quick-comment-modal"]')
+        ->assertSeeIn('[data-test="report-editor-content"]', 'Cloro Livre: dentro da faixa ideal.');
+
+    // Reopen and expand management below to create, edit, and delete with the 3 fields
+    $page->click('[data-test="open-quick-comment"]')
+        ->assertPresent('[data-test="quick-comment-modal"]')
+        ->click('[data-test="quick-comment-toggle-manager"]')
+        ->assertPresent('[data-test="quick-comment-manager"]')
+        ->assertPresent("[data-test='quick-comment-manager-item-{$existingTemplate->id}']");
+
+    // Create a new template via the 3-field form
+    $page->click('[data-test="quick-comment-new-button"]')
+        ->assertPresent('[data-test="quick-comment-form"]')
+        ->click('[data-test="quick-comment-status-trigger"]')
+        ->click('[data-test="quick-comment-status-warning"]')
+        ->click('[data-test="quick-comment-parameters-trigger"]')
+        ->click('[data-test="quick-comment-parameters-menu"] button:has-text("Cloro Livre")')
+        ->click('[data-test="quick-comment-parameters-trigger"]')
+        ->type('[data-test="quick-comment-body-input"]', 'acima do limite recomendado.')
+        ->click('[data-test="quick-comment-save-template"]')
+        ->assertNotPresent('[data-test="quick-comment-form"]')
+        ->assertSeeIn('[data-test="quick-comment-manager-list"]', 'acima do limite recomendado.')
+        ->assertSeeIn('[data-test="quick-comment-preview"]', 'Cloro Livre: acima do limite recomendado.');
+
+    $createdTemplate = ReportCommentTemplate::query()
+        ->where('body', 'acima do limite recomendado.')
+        ->firstOrFail();
+
+    // Edit the existing template
+    $page->click("[data-test='quick-comment-edit-{$existingTemplate->id}']")
+        ->assertPresent('[data-test="quick-comment-form"]')
+        ->clear('[data-test="quick-comment-body-input"]')
+        ->type('[data-test="quick-comment-body-input"]', 'comentário editado na lista.')
+        ->click('[data-test="quick-comment-save-template"]')
+        ->assertNotPresent('[data-test="quick-comment-form"]')
+        ->assertSeeIn('[data-test="quick-comment-manager-list"]', 'comentário editado na lista.');
+
+    expect($existingTemplate->refresh()->body)->toBe('comentário editado na lista.');
+
+    // Delete the newly created template with confirmation
+    $page->click("[data-test='quick-comment-delete-{$createdTemplate->id}']")
+        ->click('[data-test="quick-comment-confirm-delete"]')
+        ->assertNotPresent("[data-test='quick-comment-manager-item-{$createdTemplate->id}']")
+        ->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
+
+    $this->assertDatabaseMissing('report_comment_templates', [
+        'id' => $createdTemplate->id,
+    ]);
+});
+
+test('inline grouping hides base system from removal, omits sistema label, stays open, and anchors scroll when manipulating systems above', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $systemTopA = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Superior A',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    $systemTopB = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Superior B',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+    $systemBase = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Base C',
+        'sort_order' => 3,
+        'is_active' => true,
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $longParagraph = str_repeat('<p>Observação detalhada para gerar altura real no cartão do sistema.</p>', 8);
+
+    foreach ([$systemTopA, $systemTopB, $systemBase] as $system) {
+        ReportItem::create([
+            'team_id' => $team->id,
+            'report_id' => $report->id,
+            'monitored_system_id' => $system->id,
+            'date_reference' => '2026-08-04',
+            'show_data_results' => true,
+            'comment' => $longParagraph,
+        ]);
+    }
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertSee('Sistema Base C');
+
+    // Scroll to the base system at the bottom and open inline grouping
+    $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"]').scrollIntoView({ behavior: 'instant', block: 'start' })");
+
+    $page->click("[data-report-system-id='{$systemBase->id}'] [data-test='toggle-inline-group']")
+        ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
+        ->assertDontSeeIn("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']", 'Sistema:');
+
+    $topBeforeGroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
+
+    // Group Sistema Superior A (above base) into Sistema Base C
+    $page->select("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-target-select']", (string) $systemTopA->id)
+        ->click("[data-report-system-id='{$systemBase->id}'] [data-test='confirm-inline-group']")
+        ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
+        ->assertSeeIn("[data-report-system-id='{$systemBase->id}']", 'Sistemas agrupados · 2 sistemas');
+
+    // Base system name is displayed without a remove button; only grouped child is removable
+    $page->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='group-base-member']")
+        ->assertSeeIn("[data-report-system-id='{$systemBase->id}'] [data-test='group-base-member']", 'Sistema Base C');
+
+    $ungroupButtons = $page->script("() => Array.from(document.querySelectorAll('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"ungroup-member-button\"]')).map((el) => el.textContent.trim())");
+    expect($ungroupButtons)->toBe(['Sistema Superior A']);
+
+    $topAfterGroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
+    expect(abs($topAfterGroup - $topBeforeGroup))->toBeLessThan(40);
+
+    // Ungroup Sistema Superior A (reinserted above base) — panel stays open and scroll remains anchored
+    $page->click("[data-report-system-id='{$systemBase->id}'] [data-test='ungroup-member-button']")
+        ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
+        ->assertPresent("[data-report-system-id='{$systemTopA->id}']");
+
+    $remainingUngroupButtons = $page->script("() => document.querySelectorAll('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"ungroup-member-button\"]').length");
+    expect($remainingUngroupButtons)->toBe(0);
+
+    $topAfterUngroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
+    expect(abs($topAfterUngroup - $topBeforeGroup))->toBeLessThan(40);
+
+    $page->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
+});
+
+test('changing report date in header reopens target report cleanly without leaking unsaved editor content', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Água clarificada',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $reportA = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $reportB = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 05/08/2026',
+        'date_reference' => '2026-08-05',
+        'status' => 'draft',
+    ]);
+
+    ReportItem::create([
+        'team_id' => $team->id,
+        'report_id' => $reportB->id,
+        'monitored_system_id' => $system->id,
+        'date_reference' => '2026-08-05',
+        'show_data_results' => true,
+        'comment' => '<p>Comentário salvo do dia 05/08</p>',
+    ]);
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $reportA]))
+        ->assertSee('Referência: 04/08/2026')
+        ->click('Água clarificada')
+        ->assertPresent('[data-test="report-editor-content"]')
+        ->type('[data-test="report-editor-content"]', 'Texto rascunho exclusivo do dia 04/08');
+
+    // Switch to existing report B via "Alterar data"
+    $page->fill('[aria-label="Alterar data do relatório"]', '2026-08-05')
+        ->assertSee('Deseja visualizar o relatório de 05/08/2026?')
+        ->click('button[title="Visualizar relatório"]')
+        ->assertUrlIs(route('reports.show', [$team, $reportB]))
+        ->assertSee('Referência: 05/08/2026')
+        ->assertSee('Comentário salvo do dia 05/08')
+        ->assertDontSee('Texto rascunho exclusivo do dia 04/08')
+        ->assertNotPresent('[data-test="report-editor-content"]');
+
+    // Open editor in report B, type unsaved text, and create report C via "Alterar data"
+    $page->click("[data-report-system-id='{$system->id}'] [data-test='edit-system-comment']")
+        ->assertPresent('[data-test="report-editor-content"]')
+        ->type('[data-test="report-editor-content"]', 'Texto não salvo do dia 05/08')
+        ->fill('[aria-label="Alterar data do relatório"]', '2026-08-06')
+        ->assertSee('Relatório não encontrado para 06/08/2026. Deseja criar um?')
+        ->click('button[title="Criar relatório"]')
+        ->assertSee('Referência: 06/08/2026')
+        ->assertDontSee('Texto não salvo do dia 05/08')
+        ->assertDontSee('Comentário salvo do dia 05/08')
+        ->assertNotPresent('[data-test="report-editor-content"]')
+        ->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
+
+    $reportC = Report::query()
+        ->whereBelongsTo($team)
+        ->whereDate('date_reference', '2026-08-06')
+        ->firstOrFail();
+
+    $page->assertUrlIs(route('reports.show', [$team, $reportC]));
 });

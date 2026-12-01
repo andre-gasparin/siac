@@ -10,11 +10,9 @@ import type {
 import {
     CHART_PALETTE,
     formatNumeric,
-    normalizeAxisPosition
-    
-    
+    normalizeAxisPosition,
 } from './chartBuilderHelpers';
-import type {EditableAxesState, EditableSeries} from './chartBuilderHelpers';
+import type { EditableAxesState, EditableSeries } from './chartBuilderHelpers';
 
 const props = defineProps<{
     activeTab: 'series' | 'axis' | 'view';

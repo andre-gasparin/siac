@@ -34,11 +34,12 @@ import {
     normalizeNullableNumber,
     pickNextColor,
     serializeAxesConfig,
-    shiftIsoDate
-    
-    
+    shiftIsoDate,
 } from './chart-builder/chartBuilderHelpers';
-import type {EditableAxesState, EditableSeries} from './chart-builder/chartBuilderHelpers';
+import type {
+    EditableAxesState,
+    EditableSeries,
+} from './chart-builder/chartBuilderHelpers';
 import ChartCatalogPane from './chart-builder/ChartCatalogPane.vue';
 import ChartConfirmDialog from './chart-builder/ChartConfirmDialog.vue';
 import ChartFavoriteHistoryDialog from './chart-builder/ChartFavoriteHistoryDialog.vue';

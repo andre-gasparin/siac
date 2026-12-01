@@ -42,26 +42,32 @@ export interface CentralCommentEntry {
     createdAt: string;
 }
 
-const props = defineProps<{
-    dateReference: string;
-    preferences: ViewPreferences;
-    summaryRows: SummarySystemRow[];
-    summaryTotals: {
-        total: number;
-        eligible: number;
-        deviations: number;
-    };
-    centralComments: CentralCommentEntry[];
-}>();
+const props = withDefaults(
+    defineProps<{
+        dateReference: string;
+        preferences: ViewPreferences;
+        summaryRows: SummarySystemRow[];
+        summaryTotals: {
+            total: number;
+            eligible: number;
+            deviations: number;
+        };
+        centralComments: CentralCommentEntry[];
+        toolsCollapsed?: boolean;
+    }>(),
+    {
+        toolsCollapsed: false,
+    },
+);
 
 const emit = defineEmits<{
     'update:preferences': [prefs: ViewPreferences];
+    'update:toolsCollapsed': [collapsed: boolean];
     setViewMode: [mode: 'all' | 'none' | 'compact'];
     resetPreferences: [];
     navigateSystem: [systemId: number];
 }>();
 
-const toolsCollapsed = ref(false);
 const viewMenuOpen = ref(false);
 const navigateMenuOpen = ref(false);
 const summaryOpen = ref(false);
@@ -70,6 +76,7 @@ const systemSearch = ref('');
 
 const viewMenuRef = ref<HTMLElement | null>(null);
 const navigateMenuRef = ref<HTMLElement | null>(null);
+const toolsContentRef = ref<HTMLElement | null>(null);
 
 const overallConformity = computed(() =>
     formatPercentBr(
@@ -140,12 +147,27 @@ function toggleCategory(code: ParameterCategoryCode) {
     });
 }
 
-function handleNavigateFromMenu(systemId: number) {
+function closeMenus() {
+    viewMenuOpen.value = false;
     navigateMenuOpen.value = false;
+}
+
+function toggleTools() {
+    closeMenus();
+    emit('update:toolsCollapsed', !props.toolsCollapsed);
+}
+
+function handleNavigateFromMenu(systemId: number) {
+    closeMenus();
     summaryOpen.value = false;
     centralOpen.value = false;
     emit('navigateSystem', systemId);
 }
+
+defineExpose({
+    toolsContentRef,
+    closeMenus,
+});
 
 function handleClickOutside(event: MouseEvent) {
     const target = event.target as Node;
@@ -179,11 +201,12 @@ onUnmounted(() => {
 <template>
     <nav
         aria-label="Ferramentas do relatório"
-        class="sticky top-0 z-30 rounded-xl border border-border bg-card/95 text-card-foreground shadow-sm backdrop-blur-sm"
+        class="relative z-30 rounded-xl border border-border bg-card/95 text-card-foreground shadow-sm backdrop-blur-sm"
     >
         <!-- Faixa superior de recolhimento -->
         <button
             type="button"
+            data-test="report-tools-toggle"
             :aria-expanded="!toolsCollapsed"
             class="flex w-full items-center justify-between gap-2 px-3.5 py-1.5 text-left text-[10.5px] font-semibold text-muted-foreground transition hover:bg-muted/40"
             :class="
@@ -191,7 +214,7 @@ onUnmounted(() => {
                     ? 'rounded-xl'
                     : 'rounded-t-xl border-b border-border/60'
             "
-            @click="toolsCollapsed = !toolsCollapsed"
+            @click="toggleTools"
         >
             <span class="inline-flex items-center gap-2">
                 <SlidersHorizontal class="size-3.5" />
@@ -206,7 +229,11 @@ onUnmounted(() => {
             </span>
         </button>
 
-        <div v-show="!toolsCollapsed">
+        <div
+            ref="toolsContentRef"
+            v-show="!toolsCollapsed"
+            data-test="report-tools-content"
+        >
             <!-- Linha principal de ferramentas -->
             <div
                 class="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
@@ -619,13 +646,14 @@ onUnmounted(() => {
             </div>
 
             <!-- Painel de Conformidade dos Sistemas -->
-            <ClientReportSummaryPanel
-                v-if="summaryOpen"
-                :date-reference="dateReference"
-                :rows="summaryRows"
-                :totals="summaryTotals"
-                @navigate-system="handleNavigateFromMenu"
-            />
+            <div v-if="summaryOpen" class="max-h-[40vh] overflow-y-auto">
+                <ClientReportSummaryPanel
+                    :date-reference="dateReference"
+                    :rows="summaryRows"
+                    :totals="summaryTotals"
+                    @navigate-system="handleNavigateFromMenu"
+                />
+            </div>
 
             <!-- Central de Comentários / Respostas -->
             <section class="border-t border-[var(--report-interaction-border)]">
@@ -696,7 +724,7 @@ onUnmounted(() => {
 
                 <div
                     v-if="centralOpen"
-                    class="max-h-72 space-y-2 overflow-y-auto border-t border-[var(--report-interaction-border)] bg-card p-3.5"
+                    class="max-h-[34vh] space-y-2 overflow-y-auto border-t border-[var(--report-interaction-border)] bg-card p-3.5"
                 >
                     <div
                         v-if="orderedCentralComments.length === 0"

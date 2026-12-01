@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import * as echarts from 'echarts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { buildLimitVisualMapPieces } from './chartVisualMap';
 
 export type ChartAxisPosition = 'left' | 'right' | 'right2';
 export type ChartDensity = 'auto' | 'low' | 'medium' | 'high';
@@ -470,37 +471,23 @@ function renderChart() {
 
         // Exact curve clipping for line/area series outside registered control limits (V29 section 10).
         if (isLine && (limits.min !== null || limits.max !== null)) {
-            const pieces: Array<Record<string, unknown>> = [];
-
-            if (limits.min !== null) {
-                pieces.push({ lt: limits.min, color: alertRed });
-            }
-
-            const insidePiece: Record<string, unknown> = {
-                color: series.color,
-            };
-
-            if (limits.min !== null) {
-                insidePiece.gte = limits.min;
-            }
-
-            if (limits.max !== null) {
-                insidePiece.lte = limits.max;
-            }
-
-            pieces.push(insidePiece);
-
-            if (limits.max !== null) {
-                pieces.push({ gt: limits.max, color: alertRed });
-            }
-
-            visualMaps.push({
-                type: 'piecewise',
-                show: false,
-                seriesIndex,
-                dimension: 1,
-                pieces,
+            const pieces = buildLimitVisualMapPieces({
+                min: limits.min,
+                max: limits.max,
+                axisBounds: bounds,
+                seriesColor: series.color,
+                alertColor: alertRed,
             });
+
+            if (pieces) {
+                visualMaps.push({
+                    type: 'piecewise',
+                    show: false,
+                    seriesIndex,
+                    dimension: 1,
+                    pieces,
+                });
+            }
         }
 
         const dataPoints = series.data.map((point) => {

@@ -16,12 +16,8 @@ import type {
     ChartFavoriteTemplate,
     ReportParameter,
 } from '@/features/reports/types';
-import {
-    MAX_SERIES,
-    formatPtBrDateTime
-    
-} from './chartBuilderHelpers';
-import type {EditableSeries} from './chartBuilderHelpers';
+import { MAX_SERIES, formatPtBrDateTime } from './chartBuilderHelpers';
+import type { EditableSeries } from './chartBuilderHelpers';
 
 const props = defineProps<{
     libraryTab: 'create' | 'favorites';

@@ -419,7 +419,10 @@ function applyContent(
     });
 }
 
-async function save(force = false): Promise<boolean> {
+async function save(
+    force = false,
+    options: { advance?: boolean } = {},
+): Promise<boolean> {
     if (!context.value || !editor.value) {
         return false;
     }
@@ -458,7 +461,7 @@ async function save(force = false): Promise<boolean> {
                     'Outro usuário alterou este item. Clique OK para sobrescrever ou Cancelar para carregar a versão do servidor.',
                 )
             ) {
-                return await save(true);
+                return await save(true, options);
             }
 
             await loadContext(true);
@@ -477,7 +480,15 @@ async function save(force = false): Promise<boolean> {
             isOpen.value = false;
         }
 
+        if (options.advance && props.inline && isFloating.value) {
+            toggleFloating();
+        }
+
         emit('saved', context.value?.item ?? null);
+
+        if (options.advance && props.inline) {
+            emit('advance');
+        }
 
         return true;
     } finally {
@@ -490,19 +501,9 @@ async function saveAndAdvance(): Promise<void> {
         return;
     }
 
-    const saved = await save();
+    const saved = await save(false, { advance: props.inline });
 
-    if (!saved) {
-        return;
-    }
-
-    if (props.inline) {
-        if (isFloating.value) {
-            toggleFloating();
-        }
-
-        emit('advance');
-
+    if (!saved || props.inline) {
         return;
     }
 

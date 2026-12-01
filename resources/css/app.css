@@ -343,6 +343,9 @@
     body {
         @apply bg-background font-sans text-foreground;
     }
+    html:has(.report-view-theme) {
+        overflow-anchor: none;
+    }
 }
 
 /* Custom Standardized Scrollbars */

@@ -27,6 +27,7 @@ import type {
 import ParameterChartModal from '@/features/reports/components/ParameterChartModal.vue';
 import ReportCommentContent from '@/features/reports/components/ReportCommentContent.vue';
 import ReportHorizontalDataTable from '@/features/reports/components/ReportHorizontalDataTable.vue';
+import { useReportDock } from '@/features/reports/composables/useReportDock';
 import {
     computeSystemStats,
     formatDateBr,
@@ -157,6 +158,17 @@ const commentBodies = reactive<Record<number, string>>({});
 const isSubmittingComment = reactive<Record<number, boolean>>({});
 const showRecipientsList = ref(false);
 const highlightedBlockId = ref<number | null>(null);
+const dockAnchorRef = ref<HTMLElement | null>(null);
+const dockRef = ref<HTMLElement | null>(null);
+const toolbarRef = ref<InstanceType<typeof ClientReportToolbar> | null>(null);
+
+const { toolsCollapsed, dockSpacerHeight, toolbarHeight, setToolsCollapsed } =
+    useReportDock({
+        anchorRef: dockAnchorRef,
+        dockRef,
+        getToolsContentEl: () => toolbarRef.value?.toolsContentRef ?? null,
+        onStateChange: () => toolbarRef.value?.closeMenus(),
+    });
 
 const chart = ref<{ open: boolean; url: string; title: string }>({
     open: false,
@@ -585,15 +597,14 @@ function publishComment(system: SystemSection): void {
 <template>
     <div
         class="report-view-theme min-h-full w-full min-w-0 flex-1 bg-background text-foreground"
+        :style="{ '--toolbar-height': `${toolbarHeight}px` }"
     >
-        <div
-            class="mx-auto grid w-full max-w-[1640px] min-w-0 gap-4 p-4 lg:p-6"
-        >
+        <div class="mx-auto w-full max-w-[1640px] min-w-0 p-4 lg:p-6">
             <!-- Área Administrativa (exclusiva da Prévia do Administrador) -->
             <section
                 v-if="isPreview"
                 aria-label="Área administrativa"
-                class="rounded-xl border border-l-4 border-[var(--report-admin-border)] border-l-[var(--report-admin-accent)] bg-[var(--report-admin-bg)] p-4 text-[var(--report-admin-ink)] shadow-2xs"
+                class="mb-4 rounded-xl border border-l-4 border-[var(--report-admin-border)] border-l-[var(--report-admin-accent)] bg-[var(--report-admin-bg)] p-4 text-[var(--report-admin-ink)] shadow-2xs"
             >
                 <div
                     class="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--report-admin-border)] pb-2.5"
@@ -729,278 +740,473 @@ function publishComment(system: SystemSection): void {
                 </div>
             </section>
 
-            <!-- Cabeçalho Institucional do Relatório -->
-            <header
-                class="overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm"
+            <!-- Âncora e Dock Sticky (Cabeçalho do Relatório + Ferramentas) -->
+            <div
+                ref="dockAnchorRef"
+                aria-hidden="true"
+                class="h-0 [overflow-anchor:none]"
+            />
+            <div
+                ref="dockRef"
+                data-test="report-dock"
+                class="sticky top-0 z-30 -mt-1 mb-4 space-y-2 bg-background pt-1 pb-1 [overflow-anchor:none]"
             >
-                <div
-                    class="flex flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-6"
+                <!-- Cabeçalho Institucional do Relatório -->
+                <header
+                    data-test="report-header"
+                    class="overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm"
                 >
-                    <div class="flex min-w-0 flex-1 items-center gap-5">
-                        <div
-                            class="shrink-0 rounded-md bg-white p-1.5 shadow-2xs"
-                        >
-                            <img
-                                src="/logo.png"
-                                alt="Consucal — consultoria química para caldeiras"
-                                class="h-10 w-auto object-contain sm:h-11"
-                            />
-                        </div>
-
-                        <div class="min-w-0 flex-1 border-l border-border pl-5">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <h1
-                                    class="text-base font-bold tracking-tight text-foreground lg:text-lg"
-                                >
-                                    {{ report.title }}
-                                </h1>
-                                <span
-                                    class="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
-                                    :class="
-                                        report.status === 'completed'
-                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                    "
-                                >
-                                    {{
-                                        report.status === 'completed'
-                                            ? 'Emitido'
-                                            : 'Em Elaboração'
-                                    }}
-                                </span>
+                    <div
+                        class="flex flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-6"
+                    >
+                        <div class="flex min-w-0 flex-1 items-center gap-5">
+                            <div
+                                class="shrink-0 rounded-md bg-white p-1.5 shadow-2xs"
+                            >
+                                <img
+                                    src="/logo.png"
+                                    alt="Consucal — consultoria química para caldeiras"
+                                    class="h-10 w-auto object-contain sm:h-11"
+                                />
                             </div>
 
                             <div
-                                class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+                                class="min-w-0 flex-1 border-l border-border pl-5"
                             >
-                                <span class="font-semibold text-foreground">
-                                    {{ report.team_name }}
-                                </span>
-                                <span class="inline-flex items-center gap-1">
-                                    <CalendarDays class="size-3.5" />
-                                    <span class="font-semibold uppercase">
-                                        Referência:
-                                    </span>
-                                    <strong class="text-foreground">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h1
+                                        class="text-base font-bold tracking-tight text-foreground lg:text-lg"
+                                    >
+                                        {{ report.title }}
+                                    </h1>
+                                    <span
+                                        class="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                                        :class="
+                                            report.status === 'completed'
+                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        "
+                                    >
                                         {{
-                                            formatDateBr(report.date_reference)
+                                            report.status === 'completed'
+                                                ? 'Emitido'
+                                                : 'Em Elaboração'
                                         }}
-                                    </strong>
-                                </span>
-                                <button
-                                    v-if="isPreview || recipients.length > 0"
-                                    type="button"
-                                    class="inline-flex items-center gap-1 border-l border-border pl-3 font-medium text-primary hover:underline"
-                                    @click="
-                                        isPreview
-                                            ? emit('openRecipients')
-                                            : (showRecipientsList =
-                                                  !showRecipientsList)
-                                    "
-                                >
-                                    <Users class="size-3.5" />
-                                    <span>Destinatários</span>
-                                    <span class="font-bold">
-                                        ({{
-                                            isPreview
-                                                ? activeCount
-                                                : recipients.length
-                                        }})
                                     </span>
-                                </button>
+                                </div>
+
+                                <div
+                                    class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+                                >
+                                    <span class="font-semibold text-foreground">
+                                        {{ report.team_name }}
+                                    </span>
+                                    <span
+                                        class="inline-flex items-center gap-1"
+                                    >
+                                        <CalendarDays class="size-3.5" />
+                                        <span class="font-semibold uppercase">
+                                            Referência:
+                                        </span>
+                                        <strong class="text-foreground">
+                                            {{
+                                                formatDateBr(
+                                                    report.date_reference,
+                                                )
+                                            }}
+                                        </strong>
+                                    </span>
+                                    <button
+                                        v-if="
+                                            isPreview || recipients.length > 0
+                                        "
+                                        type="button"
+                                        class="inline-flex items-center gap-1 border-l border-border pl-3 font-medium text-primary hover:underline"
+                                        @click="
+                                            isPreview
+                                                ? emit('openRecipients')
+                                                : (showRecipientsList =
+                                                      !showRecipientsList)
+                                        "
+                                    >
+                                        <Users class="size-3.5" />
+                                        <span>Destinatários</span>
+                                        <span class="font-bold">
+                                            ({{
+                                                isPreview
+                                                    ? activeCount
+                                                    : recipients.length
+                                            }})
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div
+                            v-if="
+                                (recipient && !isPreview) ||
+                                report.team_logo_url ||
+                                currentTeam?.logoUrl
+                            "
+                            class="ml-auto flex shrink-0 items-center gap-3"
+                        >
+                            <!-- Identificação do Destinatário (quando aplicável) -->
+                            <div
+                                v-if="recipient && !isPreview"
+                                class="rounded-xl border border-emerald-500/40 bg-emerald-500/5 px-3.5 py-2 text-xs"
+                            >
+                                <p
+                                    class="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300"
+                                >
+                                    <ShieldCheck class="size-3.5" />
+                                    <span
+                                        >Acesso Individual do Destinatário</span
+                                    >
+                                </p>
+                                <p
+                                    class="mt-0.5 text-[11px] text-muted-foreground"
+                                >
+                                    {{ recipient.name }} · {{ recipient.email }}
+                                </p>
+                            </div>
+
+                            <div
+                                v-if="
+                                    report.team_logo_url || currentTeam?.logoUrl
+                                "
+                                class="flex h-12 max-w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1.5 shadow-2xs"
+                            >
+                                <img
+                                    :src="
+                                        report.team_logo_url ||
+                                        currentTeam?.logoUrl ||
+                                        ''
+                                    "
+                                    :alt="`Logo de ${report.team_name}`"
+                                    class="max-h-full max-w-full object-contain"
+                                />
                             </div>
                         </div>
                     </div>
 
+                    <!-- Lista pública de destinatários (quando expandida na visão cliente) -->
                     <div
                         v-if="
-                            (recipient && !isPreview) ||
-                            report.team_logo_url ||
-                            currentTeam?.logoUrl
+                            !isPreview &&
+                            showRecipientsList &&
+                            recipients.length > 0
                         "
-                        class="ml-auto flex shrink-0 items-center gap-3"
+                        class="border-t border-border bg-muted/20 px-5 py-3"
                     >
-                        <!-- Identificação do Destinatário (quando aplicável) -->
                         <div
-                            v-if="recipient && !isPreview"
-                            class="rounded-xl border border-emerald-500/40 bg-emerald-500/5 px-3.5 py-2 text-xs"
+                            class="mb-2 flex items-center justify-between text-[11px] font-bold tracking-wider text-muted-foreground uppercase"
                         >
-                            <p
-                                class="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300"
+                            <span class="inline-flex items-center gap-1.5">
+                                <Mail class="size-3.5 text-primary" />
+                                Destinatários do relatório ({{
+                                    recipients.length
+                                }})
+                            </span>
+                            <button
+                                type="button"
+                                class="text-primary hover:underline"
+                                @click="showRecipientsList = false"
                             >
-                                <ShieldCheck class="size-3.5" />
-                                <span>Acesso Individual do Destinatário</span>
-                            </p>
-                            <p class="mt-0.5 text-[11px] text-muted-foreground">
-                                {{ recipient.name }} · {{ recipient.email }}
-                            </p>
+                                Fechar
+                            </button>
                         </div>
-
                         <div
-                            v-if="report.team_logo_url || currentTeam?.logoUrl"
-                            class="flex h-12 max-w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1.5 shadow-2xs"
+                            class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
                         >
-                            <img
-                                :src="
-                                    report.team_logo_url ||
-                                    currentTeam?.logoUrl ||
-                                    ''
-                                "
-                                :alt="`Logo de ${report.team_name}`"
-                                class="max-h-full max-w-full object-contain"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Lista pública de destinatários (quando expandida na visão cliente) -->
-                <div
-                    v-if="
-                        !isPreview &&
-                        showRecipientsList &&
-                        recipients.length > 0
-                    "
-                    class="border-t border-border bg-muted/20 px-5 py-3"
-                >
-                    <div
-                        class="mb-2 flex items-center justify-between text-[11px] font-bold tracking-wider text-muted-foreground uppercase"
-                    >
-                        <span class="inline-flex items-center gap-1.5">
-                            <Mail class="size-3.5 text-primary" />
-                            Destinatários do relatório ({{ recipients.length }})
-                        </span>
-                        <button
-                            type="button"
-                            class="text-primary hover:underline"
-                            @click="showRecipientsList = false"
-                        >
-                            Fechar
-                        </button>
-                    </div>
-                    <div
-                        class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
-                    >
-                        <div
-                            v-for="dest in recipients"
-                            :key="dest.email"
-                            class="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-3 py-2 text-xs"
-                        >
-                            <div class="min-w-0">
-                                <strong class="block truncate font-semibold">
-                                    {{ dest.name }}
-                                </strong>
+                            <div
+                                v-for="dest in recipients"
+                                :key="dest.email"
+                                class="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-3 py-2 text-xs"
+                            >
+                                <div class="min-w-0">
+                                    <strong
+                                        class="block truncate font-semibold"
+                                    >
+                                        {{ dest.name }}
+                                    </strong>
+                                    <span
+                                        class="block truncate text-[11px] text-muted-foreground"
+                                    >
+                                        {{ dest.email }}
+                                    </span>
+                                </div>
                                 <span
-                                    class="block truncate text-[11px] text-muted-foreground"
+                                    v-if="dest.last_sent_at"
+                                    class="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
                                 >
-                                    {{ dest.email }}
+                                    Enviado
                                 </span>
                             </div>
-                            <span
-                                v-if="dest.last_sent_at"
-                                class="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-                            >
-                                Enviado
-                            </span>
                         </div>
                     </div>
-                </div>
-            </header>
+                </header>
 
-            <!-- Barra Sticky: Ferramentas do Relatório -->
-            <ClientReportToolbar
-                v-if="systems.length > 0"
-                :date-reference="report.date_reference"
-                :preferences="preferences"
-                :summary-rows="summaryRows"
-                :summary-totals="summaryTotals"
-                :central-comments="centralComments"
-                @update:preferences="(prefs) => (preferences = prefs)"
-                @set-view-mode="setViewMode"
-                @reset-preferences="resetPreferences"
-                @navigate-system="navigateToBlock"
-            />
-
-            <!-- Estado Vazio -->
-            <div
-                v-if="systems.length === 0"
-                class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 py-16 text-center"
-            >
-                <p class="text-sm font-medium text-foreground">
-                    Nenhum sistema habilitado ou com dados cadastrados neste
-                    relatório.
-                </p>
+                <!-- Barra de Ferramentas do Relatório -->
+                <ClientReportToolbar
+                    v-if="systems.length > 0"
+                    ref="toolbarRef"
+                    :date-reference="report.date_reference"
+                    :preferences="preferences"
+                    :summary-rows="summaryRows"
+                    :summary-totals="summaryTotals"
+                    :central-comments="centralComments"
+                    :tools-collapsed="toolsCollapsed"
+                    @update:preferences="(prefs) => (preferences = prefs)"
+                    @update:tools-collapsed="setToolsCollapsed"
+                    @set-view-mode="setViewMode"
+                    @reset-preferences="resetPreferences"
+                    @navigate-system="navigateToBlock"
+                />
             </div>
 
-            <!-- Blocos dos Sistemas -->
-            <section
-                v-for="system in systems"
-                :id="`report-block-${system.id}`"
-                :key="system.id"
-                class="scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs transition duration-300"
-                :class="
-                    highlightedBlockId === system.id
-                        ? 'ring-2 ring-primary'
-                        : ''
-                "
-            >
-                <!-- Faixa de Agrupamento (quando houver múltiplos sistemas no bloco) -->
-                <div
-                    v-if="isGroupedBlock(system)"
-                    class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--report-group-border)] bg-[var(--report-group-bg)] px-4 py-2 text-[11px] font-semibold text-[var(--report-group-ink)]"
-                >
-                    <span class="inline-flex items-center gap-1.5">
-                        <Link2 class="size-3.5" />
-                        <span>Sistemas agrupados</span>
-                    </span>
+            <div
+                aria-hidden="true"
+                data-test="report-dock-spacer"
+                class="pointer-events-none [overflow-anchor:none]"
+                :style="{ height: `${dockSpacerHeight}px` }"
+            />
 
-                    <div
-                        role="group"
-                        aria-label="Apresentação das tabelas agrupadas"
-                        class="inline-flex items-center gap-1 rounded-md border border-[var(--report-group-border)] bg-transparent p-0.5 text-[11px]"
-                    >
-                        <button
-                            type="button"
-                            :aria-pressed="getGroupMode(system.id) === 'system'"
-                            class="rounded px-2.5 py-1 font-medium transition"
-                            :class="
-                                getGroupMode(system.id) === 'system'
-                                    ? 'bg-card font-bold text-foreground shadow-2xs'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            "
-                            @click="setGroupMode(system.id, 'system')"
-                        >
-                            Por sistema
-                        </button>
-                        <button
-                            type="button"
-                            :aria-pressed="
-                                getGroupMode(system.id) === 'parameter'
-                            "
-                            class="rounded px-2.5 py-1 font-medium transition"
-                            :class="
-                                getGroupMode(system.id) === 'parameter'
-                                    ? 'bg-card font-bold text-foreground shadow-2xs'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            "
-                            @click="setGroupMode(system.id, 'parameter')"
-                        >
-                            Por parâmetro
-                        </button>
-                    </div>
+            <div class="grid min-w-0 gap-4">
+                <!-- Estado Vazio -->
+                <div
+                    v-if="systems.length === 0"
+                    class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 py-16 text-center"
+                >
+                    <p class="text-sm font-medium text-foreground">
+                        Nenhum sistema habilitado ou com dados cadastrados neste
+                        relatório.
+                    </p>
                 </div>
 
-                <!-- Cabeçalho(s) do(s) Sistema(s) (fundo azul suave + barra lateral azul + indicadores) -->
-                <div
-                    class="divide-y divide-[var(--report-soft-blue-border)] border-b border-[var(--report-soft-blue-border)] bg-[var(--report-soft-blue)]"
+                <!-- Blocos dos Sistemas -->
+                <section
+                    v-for="system in systems"
+                    :id="`report-block-${system.id}`"
+                    :key="system.id"
+                    class="scroll-mt-[calc(var(--toolbar-height,160px)+12px)] overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs transition duration-300"
+                    :class="
+                        highlightedBlockId === system.id
+                            ? 'ring-2 ring-primary'
+                            : ''
+                    "
                 >
-                    <template v-if="isGroupedBlock(system)">
+                    <!-- Faixa de Agrupamento (quando houver múltiplos sistemas no bloco) -->
+                    <div
+                        v-if="isGroupedBlock(system)"
+                        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--report-group-border)] bg-[var(--report-group-bg)] px-4 py-2 text-[11px] font-semibold text-[var(--report-group-ink)]"
+                    >
+                        <span class="inline-flex items-center gap-1.5">
+                            <Link2 class="size-3.5" />
+                            <span>Sistemas agrupados</span>
+                        </span>
+
                         <div
-                            v-for="sub in getSubSystems(system)"
-                            :key="sub.id"
+                            role="group"
+                            aria-label="Apresentação das tabelas agrupadas"
+                            class="inline-flex items-center gap-1 rounded-md border border-[var(--report-group-border)] bg-transparent p-0.5 text-[11px]"
+                        >
+                            <button
+                                type="button"
+                                :aria-pressed="
+                                    getGroupMode(system.id) === 'system'
+                                "
+                                class="rounded px-2.5 py-1 font-medium transition"
+                                :class="
+                                    getGroupMode(system.id) === 'system'
+                                        ? 'bg-card font-bold text-foreground shadow-2xs'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                "
+                                @click="setGroupMode(system.id, 'system')"
+                            >
+                                Por sistema
+                            </button>
+                            <button
+                                type="button"
+                                :aria-pressed="
+                                    getGroupMode(system.id) === 'parameter'
+                                "
+                                class="rounded px-2.5 py-1 font-medium transition"
+                                :class="
+                                    getGroupMode(system.id) === 'parameter'
+                                        ? 'bg-card font-bold text-foreground shadow-2xs'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                "
+                                @click="setGroupMode(system.id, 'parameter')"
+                            >
+                                Por parâmetro
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Cabeçalho(s) do(s) Sistema(s) (fundo azul suave + barra lateral azul + indicadores) -->
+                    <div
+                        class="divide-y divide-[var(--report-soft-blue-border)] border-b border-[var(--report-soft-blue-border)] bg-[var(--report-soft-blue)]"
+                    >
+                        <template v-if="isGroupedBlock(system)">
+                            <div
+                                v-for="sub in getSubSystems(system)"
+                                :key="sub.id"
+                                role="button"
+                                tabindex="0"
+                                :aria-expanded="isTableOpen(system)"
+                                class="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-[var(--report-hover)]"
+                                @click="handleBlockHeaderClick($event, system)"
+                                @keydown.enter.prevent="toggleTable(system)"
+                                @keydown.space.prevent="toggleTable(system)"
+                            >
+                                <div
+                                    class="flex min-w-0 flex-1 items-center gap-2.5"
+                                >
+                                    <span
+                                        class="h-6 w-1 shrink-0 rounded-full bg-primary"
+                                    />
+                                    <h2
+                                        class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
+                                    >
+                                        {{ sub.name }}
+                                    </h2>
+                                    <span
+                                        v-if="system.item.is_stopped"
+                                        class="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                                    >
+                                        Sistema parado
+                                    </span>
+                                </div>
+
+                                <div
+                                    class="flex flex-wrap items-center gap-3 text-xs tabular-nums"
+                                >
+                                    <template
+                                        v-if="
+                                            getMetricsForBlock(system, sub.id)
+                                                .total > 0
+                                        "
+                                    >
+                                        <span class="text-muted-foreground">
+                                            <strong class="text-foreground">{{
+                                                getMetricsForBlock(
+                                                    system,
+                                                    sub.id,
+                                                ).total
+                                            }}</strong>
+                                            dados ·
+                                            <strong class="text-foreground">{{
+                                                getMetricsForBlock(
+                                                    system,
+                                                    sub.id,
+                                                ).eligible
+                                            }}</strong>
+                                            avaliáveis
+                                        </span>
+
+                                        <button
+                                            v-if="
+                                                getMetricsForBlock(
+                                                    system,
+                                                    sub.id,
+                                                ).deviations > 0
+                                            "
+                                            type="button"
+                                            title="Consultar resultados em desvio"
+                                            class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
+                                            @click.stop="
+                                                openDeviations(
+                                                    system,
+                                                    sub.id,
+                                                    sub.name,
+                                                )
+                                            "
+                                        >
+                                            <AlertTriangle class="size-3.5" />
+                                            <span>
+                                                {{
+                                                    getMetricsForBlock(
+                                                        system,
+                                                        sub.id,
+                                                    ).deviations
+                                                }}
+                                                {{
+                                                    getMetricsForBlock(
+                                                        system,
+                                                        sub.id,
+                                                    ).deviations === 1
+                                                        ? 'desvio'
+                                                        : 'desvios'
+                                                }}
+                                                ({{
+                                                    getMetricsForBlock(
+                                                        system,
+                                                        sub.id,
+                                                    ).deviationPct
+                                                }})
+                                            </span>
+                                        </button>
+                                        <span
+                                            v-else-if="
+                                                getMetricsForBlock(
+                                                    system,
+                                                    sub.id,
+                                                ).eligible > 0
+                                            "
+                                            class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
+                                        >
+                                            <CheckCircle2 class="size-3.5" />
+                                            <span>0 desvios (0,0%)</span>
+                                        </span>
+                                        <span
+                                            v-else
+                                            class="text-muted-foreground"
+                                        >
+                                            Sem resultados avaliáveis
+                                        </span>
+                                    </template>
+                                    <span v-else class="text-muted-foreground">
+                                        Sem dados
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        :aria-expanded="isTableOpen(system)"
+                                        :title="
+                                            isTableOpen(system)
+                                                ? 'Ocultar tabela'
+                                                : 'Exibir tabela'
+                                        "
+                                        class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-card/80 text-primary transition hover:bg-card"
+                                        @click.stop="toggleTable(system)"
+                                    >
+                                        <ChevronDown
+                                            class="size-4 transition-transform duration-200"
+                                            :class="
+                                                isTableOpen(system)
+                                                    ? 'rotate-180'
+                                                    : ''
+                                            "
+                                        />
+                                    </button>
+                                </div>
+                            </div>
+                        </template>
+
+                        <!-- Sistema Individual (ou Tabela Oculta) -->
+                        <div
+                            v-else
                             role="button"
                             tabindex="0"
                             :aria-expanded="isTableOpen(system)"
-                            class="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-[var(--report-hover)]"
+                            class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition"
+                            :class="
+                                !system.item.hide_data &&
+                                dataBySystem[system.id]
+                                    ? 'cursor-pointer hover:bg-[var(--report-hover)]'
+                                    : ''
+                            "
                             @click="handleBlockHeaderClick($event, system)"
                             @keydown.enter.prevent="toggleTable(system)"
                             @keydown.space.prevent="toggleTable(system)"
@@ -1014,7 +1220,7 @@ function publishComment(system: SystemSection): void {
                                 <h2
                                     class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
                                 >
-                                    {{ sub.name }}
+                                    {{ system.name }}
                                 </h2>
                                 <span
                                     v-if="system.item.is_stopped"
@@ -1029,66 +1235,64 @@ function publishComment(system: SystemSection): void {
                             >
                                 <template
                                     v-if="
-                                        getMetricsForBlock(system, sub.id)
-                                            .total > 0
+                                        system.item.hide_data ||
+                                        !dataBySystem[system.id]
+                                    "
+                                >
+                                    <span
+                                        class="text-[11px] font-medium text-muted-foreground"
+                                    >
+                                        Tabela oculta no relatório
+                                    </span>
+                                </template>
+
+                                <template
+                                    v-else-if="
+                                        getMetricsForBlock(system).total > 0
                                     "
                                 >
                                     <span class="text-muted-foreground">
                                         <strong class="text-foreground">{{
-                                            getMetricsForBlock(system, sub.id)
-                                                .total
+                                            getMetricsForBlock(system).total
                                         }}</strong>
                                         dados ·
                                         <strong class="text-foreground">{{
-                                            getMetricsForBlock(system, sub.id)
-                                                .eligible
+                                            getMetricsForBlock(system).eligible
                                         }}</strong>
                                         avaliáveis
                                     </span>
 
                                     <button
                                         v-if="
-                                            getMetricsForBlock(system, sub.id)
+                                            getMetricsForBlock(system)
                                                 .deviations > 0
                                         "
                                         type="button"
                                         title="Consultar resultados em desvio"
                                         class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
-                                        @click.stop="
-                                            openDeviations(
-                                                system,
-                                                sub.id,
-                                                sub.name,
-                                            )
-                                        "
+                                        @click.stop="openDeviations(system)"
                                     >
                                         <AlertTriangle class="size-3.5" />
                                         <span>
                                             {{
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).deviations
+                                                getMetricsForBlock(system)
+                                                    .deviations
                                             }}
                                             {{
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).deviations === 1
+                                                getMetricsForBlock(system)
+                                                    .deviations === 1
                                                     ? 'desvio'
                                                     : 'desvios'
                                             }}
                                             ({{
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).deviationPct
+                                                getMetricsForBlock(system)
+                                                    .deviationPct
                                             }})
                                         </span>
                                     </button>
                                     <span
                                         v-else-if="
-                                            getMetricsForBlock(system, sub.id)
+                                            getMetricsForBlock(system)
                                                 .eligible > 0
                                         "
                                         class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
@@ -1100,11 +1304,16 @@ function publishComment(system: SystemSection): void {
                                         Sem resultados avaliáveis
                                     </span>
                                 </template>
+
                                 <span v-else class="text-muted-foreground">
                                     Sem dados
                                 </span>
 
                                 <button
+                                    v-if="
+                                        !system.item.hide_data &&
+                                        dataBySystem[system.id]
+                                    "
                                     type="button"
                                     :aria-expanded="isTableOpen(system)"
                                     :title="
@@ -1126,384 +1335,266 @@ function publishComment(system: SystemSection): void {
                                 </button>
                             </div>
                         </div>
-                    </template>
+                    </div>
 
-                    <!-- Sistema Individual (ou Tabela Oculta) -->
+                    <!-- Tabelas Analíticas do Sistema (ocultas se compact mode ou hide_data) -->
                     <div
-                        v-else
-                        role="button"
-                        tabindex="0"
-                        :aria-expanded="isTableOpen(system)"
-                        class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition"
-                        :class="
-                            !system.item.hide_data && dataBySystem[system.id]
-                                ? 'cursor-pointer hover:bg-[var(--report-hover)]'
-                                : ''
+                        v-if="
+                            !compactBlockIds[system.id] && isTableOpen(system)
                         "
-                        @click="handleBlockHeaderClick($event, system)"
-                        @keydown.enter.prevent="toggleTable(system)"
-                        @keydown.space.prevent="toggleTable(system)"
+                        class="space-y-4 border-t border-border p-4"
                     >
-                        <div class="flex min-w-0 flex-1 items-center gap-2.5">
-                            <span
-                                class="h-6 w-1 shrink-0 rounded-full bg-primary"
-                            />
-                            <h2
-                                class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
+                        <!-- Modo Comparativo Por Parâmetro -->
+                        <ReportHorizontalDataTable
+                            v-if="
+                                isGroupedBlock(system) &&
+                                getGroupMode(system.id) === 'parameter'
+                            "
+                            :parameters="
+                                dataBySystem[system.id]?.parameters ?? []
+                            "
+                            :rows="dataBySystem[system.id]?.rows ?? []"
+                            :averages="dataBySystem[system.id]?.averages"
+                            :visible-categories="preferences.categories"
+                            :show-tags="preferences.showTags"
+                            :show-mean="preferences.showMean"
+                            :show-charts="preferences.showCharts"
+                            :show-system-column="true"
+                            :table-font-size="preferences.tableFont"
+                            :hide-grouped-filter="true"
+                            @chart="
+                                (paramId, type) =>
+                                    openChart(system, paramId, type)
+                            "
+                        />
+
+                        <!-- Modo Padrão Por Sistema (uma tabela por integrante quando agrupado) -->
+                        <template v-else-if="isGroupedBlock(system)">
+                            <div
+                                v-for="sub in getSubSystems(system)"
+                                :key="`table-${sub.id}`"
+                                class="space-y-2"
                             >
-                                {{ system.name }}
-                            </h2>
-                            <span
-                                v-if="system.item.is_stopped"
-                                class="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
-                            >
-                                Sistema parado
-                            </span>
+                                <div
+                                    class="border-l-3 border-primary pl-2.5 text-xs font-bold text-foreground"
+                                >
+                                    {{ sub.name }}
+                                </div>
+                                <ReportHorizontalDataTable
+                                    :parameters="sub.parameters"
+                                    :rows="dataBySystem[system.id]?.rows ?? []"
+                                    :averages="
+                                        dataBySystem[system.id]?.averages
+                                    "
+                                    :visible-categories="preferences.categories"
+                                    :show-tags="preferences.showTags"
+                                    :show-mean="preferences.showMean"
+                                    :show-charts="preferences.showCharts"
+                                    :table-font-size="preferences.tableFont"
+                                    :hide-grouped-filter="true"
+                                    @chart="
+                                        (paramId, type) =>
+                                            openChart(system, paramId, type)
+                                    "
+                                />
+                            </div>
+                        </template>
+
+                        <!-- Sistema Individual -->
+                        <ReportHorizontalDataTable
+                            v-else
+                            :parameters="
+                                dataBySystem[system.id]?.parameters ?? []
+                            "
+                            :rows="dataBySystem[system.id]?.rows ?? []"
+                            :averages="dataBySystem[system.id]?.averages"
+                            :visible-categories="preferences.categories"
+                            :show-tags="preferences.showTags"
+                            :show-mean="preferences.showMean"
+                            :show-charts="preferences.showCharts"
+                            :table-font-size="preferences.tableFont"
+                            :hide-grouped-filter="true"
+                            @chart="
+                                (paramId, type) =>
+                                    openChart(system, paramId, type)
+                            "
+                        />
+                    </div>
+
+                    <!-- Considerações Consucal (ocultas apenas no modo "Ocultar todo o conteúdo") -->
+                    <div
+                        v-if="!compactBlockIds[system.id]"
+                        class="border-t border-border p-4 lg:px-5"
+                    >
+                        <div
+                            class="mb-2 flex items-center gap-2 text-[11.5px] font-semibold text-primary"
+                        >
+                            <ClipboardList class="size-4" />
+                            <h3>Considerações Consucal</h3>
                         </div>
 
                         <div
-                            class="flex flex-wrap items-center gap-3 text-xs tabular-nums"
+                            v-if="system.item.comment"
+                            :style="{
+                                fontSize: `${preferences.technicalFont}px`,
+                            }"
+                            class="leading-relaxed"
                         >
-                            <template
-                                v-if="
-                                    system.item.hide_data ||
-                                    !dataBySystem[system.id]
-                                "
-                            >
-                                <span
-                                    class="text-[11px] font-medium text-muted-foreground"
-                                >
-                                    Tabela oculta no relatório
-                                </span>
-                            </template>
+                            <ReportCommentContent
+                                :html="system.item.comment"
+                                :document="system.item.document"
+                                :charts="system.item.charts"
+                                :team-slug="currentTeam?.slug"
+                            />
+                        </div>
+                        <p v-else class="text-xs text-muted-foreground italic">
+                            Sem considerações registradas para este bloco.
+                        </p>
+                    </div>
 
-                            <template
-                                v-else-if="getMetricsForBlock(system).total > 0"
-                            >
-                                <span class="text-muted-foreground">
-                                    <strong class="text-foreground">{{
-                                        getMetricsForBlock(system).total
-                                    }}</strong>
-                                    dados ·
-                                    <strong class="text-foreground">{{
-                                        getMetricsForBlock(system).eligible
-                                    }}</strong>
-                                    avaliáveis
-                                </span>
-
-                                <button
-                                    v-if="
-                                        getMetricsForBlock(system).deviations >
-                                        0
-                                    "
-                                    type="button"
-                                    title="Consultar resultados em desvio"
-                                    class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
-                                    @click.stop="openDeviations(system)"
-                                >
-                                    <AlertTriangle class="size-3.5" />
-                                    <span>
-                                        {{
-                                            getMetricsForBlock(system)
-                                                .deviations
-                                        }}
-                                        {{
-                                            getMetricsForBlock(system)
-                                                .deviations === 1
-                                                ? 'desvio'
-                                                : 'desvios'
-                                        }}
-                                        ({{
-                                            getMetricsForBlock(system)
-                                                .deviationPct
-                                        }})
-                                    </span>
-                                </button>
-                                <span
-                                    v-else-if="
-                                        getMetricsForBlock(system).eligible > 0
-                                    "
-                                    class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
-                                >
-                                    <CheckCircle2 class="size-3.5" />
-                                    <span>0 desvios (0,0%)</span>
-                                </span>
-                                <span v-else class="text-muted-foreground">
-                                    Sem resultados avaliáveis
-                                </span>
-                            </template>
-
-                            <span v-else class="text-muted-foreground">
-                                Sem dados
-                            </span>
-
+                    <!-- Comentários / Respostas (Faixa compacta expansível) -->
+                    <div
+                        v-if="!compactBlockIds[system.id]"
+                        class="border-t border-[var(--report-interaction-border)] bg-[var(--report-interaction-bg)] px-4 py-2.5 lg:px-5"
+                    >
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-2"
+                        >
                             <button
-                                v-if="
-                                    !system.item.hide_data &&
-                                    dataBySystem[system.id]
-                                "
                                 type="button"
-                                :aria-expanded="isTableOpen(system)"
-                                :title="
-                                    isTableOpen(system)
-                                        ? 'Ocultar tabela'
-                                        : 'Exibir tabela'
+                                :aria-expanded="
+                                    Boolean(repliesOpenByBlock[system.id])
                                 "
-                                class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-card/80 text-primary transition hover:bg-card"
-                                @click.stop="toggleTable(system)"
+                                class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--report-interaction-ink)] transition hover:text-primary"
+                                @click="toggleReplies(system.id)"
                             >
+                                <MessageSquare
+                                    class="size-3.5 text-[var(--report-interaction-ink)] opacity-80"
+                                />
+                                <span>Comentários / Respostas</span>
+                                <strong class="tabular-nums">
+                                    ({{ system.item.comments.length }})
+                                </strong>
                                 <ChevronDown
-                                    class="size-4 transition-transform duration-200"
+                                    class="size-3.5 text-[var(--report-interaction-ink)] opacity-80 transition-transform duration-200"
                                     :class="
-                                        isTableOpen(system) ? 'rotate-180' : ''
+                                        repliesOpenByBlock[system.id]
+                                            ? 'rotate-180'
+                                            : ''
                                     "
                                 />
                             </button>
-                        </div>
-                    </div>
-                </div>
 
-                <!-- Tabelas Analíticas do Sistema (ocultas se compact mode ou hide_data) -->
-                <div
-                    v-if="!compactBlockIds[system.id] && isTableOpen(system)"
-                    class="space-y-4 border-t border-border p-4"
-                >
-                    <!-- Modo Comparativo Por Parâmetro -->
-                    <ReportHorizontalDataTable
-                        v-if="
-                            isGroupedBlock(system) &&
-                            getGroupMode(system.id) === 'parameter'
-                        "
-                        :parameters="dataBySystem[system.id]?.parameters ?? []"
-                        :rows="dataBySystem[system.id]?.rows ?? []"
-                        :averages="dataBySystem[system.id]?.averages"
-                        :visible-categories="preferences.categories"
-                        :show-tags="preferences.showTags"
-                        :show-mean="preferences.showMean"
-                        :show-charts="preferences.showCharts"
-                        :show-system-column="true"
-                        :table-font-size="preferences.tableFont"
-                        :hide-grouped-filter="true"
-                        @chart="
-                            (paramId, type) => openChart(system, paramId, type)
-                        "
-                    />
-
-                    <!-- Modo Padrão Por Sistema (uma tabela por integrante quando agrupado) -->
-                    <template v-else-if="isGroupedBlock(system)">
-                        <div
-                            v-for="sub in getSubSystems(system)"
-                            :key="`table-${sub.id}`"
-                            class="space-y-2"
-                        >
-                            <div
-                                class="border-l-3 border-primary pl-2.5 text-xs font-bold text-foreground"
-                            >
-                                {{ sub.name }}
-                            </div>
-                            <ReportHorizontalDataTable
-                                :parameters="sub.parameters"
-                                :rows="dataBySystem[system.id]?.rows ?? []"
-                                :averages="dataBySystem[system.id]?.averages"
-                                :visible-categories="preferences.categories"
-                                :show-tags="preferences.showTags"
-                                :show-mean="preferences.showMean"
-                                :show-charts="preferences.showCharts"
-                                :table-font-size="preferences.tableFont"
-                                :hide-grouped-filter="true"
-                                @chart="
-                                    (paramId, type) =>
-                                        openChart(system, paramId, type)
-                                "
-                            />
-                        </div>
-                    </template>
-
-                    <!-- Sistema Individual -->
-                    <ReportHorizontalDataTable
-                        v-else
-                        :parameters="dataBySystem[system.id]?.parameters ?? []"
-                        :rows="dataBySystem[system.id]?.rows ?? []"
-                        :averages="dataBySystem[system.id]?.averages"
-                        :visible-categories="preferences.categories"
-                        :show-tags="preferences.showTags"
-                        :show-mean="preferences.showMean"
-                        :show-charts="preferences.showCharts"
-                        :table-font-size="preferences.tableFont"
-                        :hide-grouped-filter="true"
-                        @chart="
-                            (paramId, type) => openChart(system, paramId, type)
-                        "
-                    />
-                </div>
-
-                <!-- Considerações Consucal (ocultas apenas no modo "Ocultar todo o conteúdo") -->
-                <div
-                    v-if="!compactBlockIds[system.id]"
-                    class="border-t border-border p-4 lg:px-5"
-                >
-                    <div
-                        class="mb-2 flex items-center gap-2 text-[11.5px] font-semibold text-primary"
-                    >
-                        <ClipboardList class="size-4" />
-                        <h3>Considerações Consucal</h3>
-                    </div>
-
-                    <div
-                        v-if="system.item.comment"
-                        :style="{ fontSize: `${preferences.technicalFont}px` }"
-                        class="leading-relaxed"
-                    >
-                        <ReportCommentContent
-                            :html="system.item.comment"
-                            :document="system.item.document"
-                            :charts="system.item.charts"
-                            :team-slug="currentTeam?.slug"
-                        />
-                    </div>
-                    <p v-else class="text-xs text-muted-foreground italic">
-                        Sem considerações registradas para este bloco.
-                    </p>
-                </div>
-
-                <!-- Comentários / Respostas (Faixa compacta expansível) -->
-                <div
-                    v-if="!compactBlockIds[system.id]"
-                    class="border-t border-[var(--report-interaction-border)] bg-[var(--report-interaction-bg)] px-4 py-2.5 lg:px-5"
-                >
-                    <div
-                        class="flex flex-wrap items-center justify-between gap-2"
-                    >
-                        <button
-                            type="button"
-                            :aria-expanded="
-                                Boolean(repliesOpenByBlock[system.id])
-                            "
-                            class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--report-interaction-ink)] transition hover:text-primary"
-                            @click="toggleReplies(system.id)"
-                        >
-                            <MessageSquare
-                                class="size-3.5 text-[var(--report-interaction-ink)] opacity-80"
-                            />
-                            <span>Comentários / Respostas</span>
-                            <strong class="tabular-nums">
-                                ({{ system.item.comments.length }})
-                            </strong>
-                            <ChevronDown
-                                class="size-3.5 text-[var(--report-interaction-ink)] opacity-80 transition-transform duration-200"
-                                :class="
-                                    repliesOpenByBlock[system.id]
-                                        ? 'rotate-180'
-                                        : ''
-                                "
-                            />
-                        </button>
-
-                        <button
-                            type="button"
-                            class="inline-flex items-center gap-1 rounded-md border border-[var(--report-interaction-border)] bg-card px-2.5 py-1 text-[11px] font-semibold text-[var(--report-interaction-ink)] transition hover:bg-[var(--report-interaction-hover)]"
-                            @click="toggleCompose(system)"
-                        >
-                            <Plus class="size-3" />
-                            <span>Comentar</span>
-                        </button>
-                    </div>
-
-                    <div
-                        v-if="repliesOpenByBlock[system.id]"
-                        class="mt-3 space-y-2"
-                    >
-                        <div
-                            v-if="system.item.comments.length === 0"
-                            class="text-xs text-muted-foreground"
-                        >
-                            Nenhuma interação registrada.
-                        </div>
-
-                        <div
-                            v-for="comment in system.item.comments"
-                            :key="comment.id"
-                            class="rounded-r-lg border border-l-2 border-border/80 bg-card p-3 text-xs"
-                            :class="
-                                comment.is_consucal
-                                    ? 'border-l-primary'
-                                    : 'border-l-slate-400'
-                            "
-                        >
-                            <div
-                                class="flex flex-wrap items-center justify-between gap-2"
-                            >
-                                <div class="flex items-center gap-1.5">
-                                    <strong
-                                        class="font-semibold text-foreground"
-                                    >
-                                        {{ comment.author }}
-                                    </strong>
-                                    <span
-                                        class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                                        :class="
-                                            comment.is_consucal
-                                                ? 'bg-primary/10 text-primary'
-                                                : 'bg-muted text-muted-foreground'
-                                        "
-                                    >
-                                        {{
-                                            comment.is_consucal
-                                                ? 'Consucal'
-                                                : 'Cliente'
-                                        }}
-                                    </span>
-                                </div>
-                                <time class="text-[11px] text-muted-foreground">
-                                    {{ formatDateTimeBr(comment.created_at) }}
-                                </time>
-                            </div>
-                            <p
-                                class="mt-1.5 whitespace-pre-wrap text-foreground/90"
-                            >
-                                {{ comment.body }}
-                            </p>
-                        </div>
-                    </div>
-
-                    <form
-                        v-if="composingByBlock[system.id]"
-                        class="mt-3 space-y-2"
-                        @submit.prevent="publishComment(system)"
-                    >
-                        <textarea
-                            v-model="commentBodies[system.item.id]"
-                            rows="3"
-                            maxlength="5000"
-                            placeholder="Escreva um comentário sobre este bloco..."
-                            class="w-full rounded-lg border border-input bg-card p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-hidden"
-                        />
-                        <div class="flex items-center justify-end gap-2">
                             <button
                                 type="button"
-                                class="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
-                                @click="composingByBlock[system.id] = false"
+                                class="inline-flex items-center gap-1 rounded-md border border-[var(--report-interaction-border)] bg-card px-2.5 py-1 text-[11px] font-semibold text-[var(--report-interaction-ink)] transition hover:bg-[var(--report-interaction-hover)]"
+                                @click="toggleCompose(system)"
                             >
-                                Cancelar
-                            </button>
-                            <button
-                                type="submit"
-                                :disabled="
-                                    isSubmittingComment[system.item.id] ||
-                                    !commentBodies[system.item.id]?.trim()
-                                "
-                                class="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
-                            >
-                                {{
-                                    isSubmittingComment[system.item.id]
-                                        ? 'Enviando…'
-                                        : 'Registrar comentário'
-                                }}
+                                <Plus class="size-3" />
+                                <span>Comentar</span>
                             </button>
                         </div>
-                    </form>
-                </div>
-            </section>
+
+                        <div
+                            v-if="repliesOpenByBlock[system.id]"
+                            class="mt-3 space-y-2"
+                        >
+                            <div
+                                v-if="system.item.comments.length === 0"
+                                class="text-xs text-muted-foreground"
+                            >
+                                Nenhuma interação registrada.
+                            </div>
+
+                            <div
+                                v-for="comment in system.item.comments"
+                                :key="comment.id"
+                                class="rounded-r-lg border border-l-2 border-border/80 bg-card p-3 text-xs"
+                                :class="
+                                    comment.is_consucal
+                                        ? 'border-l-primary'
+                                        : 'border-l-slate-400'
+                                "
+                            >
+                                <div
+                                    class="flex flex-wrap items-center justify-between gap-2"
+                                >
+                                    <div class="flex items-center gap-1.5">
+                                        <strong
+                                            class="font-semibold text-foreground"
+                                        >
+                                            {{ comment.author }}
+                                        </strong>
+                                        <span
+                                            class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                            :class="
+                                                comment.is_consucal
+                                                    ? 'bg-primary/10 text-primary'
+                                                    : 'bg-muted text-muted-foreground'
+                                            "
+                                        >
+                                            {{
+                                                comment.is_consucal
+                                                    ? 'Consucal'
+                                                    : 'Cliente'
+                                            }}
+                                        </span>
+                                    </div>
+                                    <time
+                                        class="text-[11px] text-muted-foreground"
+                                    >
+                                        {{
+                                            formatDateTimeBr(comment.created_at)
+                                        }}
+                                    </time>
+                                </div>
+                                <p
+                                    class="mt-1.5 whitespace-pre-wrap text-foreground/90"
+                                >
+                                    {{ comment.body }}
+                                </p>
+                            </div>
+                        </div>
+
+                        <form
+                            v-if="composingByBlock[system.id]"
+                            class="mt-3 space-y-2"
+                            @submit.prevent="publishComment(system)"
+                        >
+                            <textarea
+                                v-model="commentBodies[system.item.id]"
+                                rows="3"
+                                maxlength="5000"
+                                placeholder="Escreva um comentário sobre este bloco..."
+                                class="w-full rounded-lg border border-input bg-card p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-hidden"
+                            />
+                            <div class="flex items-center justify-end gap-2">
+                                <button
+                                    type="button"
+                                    class="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
+                                    @click="composingByBlock[system.id] = false"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    :disabled="
+                                        isSubmittingComment[system.item.id] ||
+                                        !commentBodies[system.item.id]?.trim()
+                                    "
+                                    class="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
+                                >
+                                    {{
+                                        isSubmittingComment[system.item.id]
+                                            ? 'Enviando…'
+                                            : 'Registrar comentário'
+                                    }}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+            </div>
         </div>
 
         <!-- Modal de Resultados em Desvio -->
