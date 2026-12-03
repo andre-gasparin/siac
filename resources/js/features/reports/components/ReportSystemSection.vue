@@ -81,6 +81,7 @@ const props = withDefaults(
         systems: ReportSystem[];
         reportDateReference: string;
         resolvingSuggestions: Record<number, boolean>;
+        suggestionErrors?: Record<number, string>;
         isLateralMode?: boolean;
         hasNextSystem?: boolean;
         displaySignal?: {
@@ -100,6 +101,7 @@ const props = withDefaults(
         hasNextSystem: false,
         displaySignal: null,
         focusSignal: null,
+        suggestionErrors: () => ({}),
     },
 );
 
@@ -471,8 +473,22 @@ function handleUngroupMember(member: SystemSection): void {
                 </div>
             </div>
 
-            <!-- Direita do Cabeçalho: Em edição + Seta -->
+            <!-- Direita do Cabeçalho: Sugestões IA + Em edição + Seta -->
             <div class="flex shrink-0 items-center gap-2">
+                <span
+                    v-if="system.item?.suggestions.length"
+                    data-test="system-suggestions-badge"
+                    class="inline-flex items-center gap-1 rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:border-violet-700 dark:bg-violet-950/60 dark:text-violet-300"
+                >
+                    <Bot class="size-3" />
+                    {{ system.item.suggestions.length }}
+                    {{
+                        system.item.suggestions.length === 1
+                            ? 'sugestão IA'
+                            : 'sugestões IA'
+                    }}
+                </span>
+
                 <span
                     v-if="isEditing"
                     class="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
@@ -871,6 +887,13 @@ function handleUngroupMember(member: SystemSection): void {
                                 class="mt-1 text-xs text-muted-foreground"
                             >
                                 {{ suggestion.reason }}
+                            </p>
+                            <p
+                                v-if="suggestionErrors[suggestion.id]"
+                                data-test="suggestion-error"
+                                class="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                            >
+                                {{ suggestionErrors[suggestion.id] }}
                             </p>
                         </div>
                     </div>

@@ -9,6 +9,7 @@ import {
     FileText,
     LayoutGrid,
     Table,
+    Users,
 } from '@lucide/vue';
 import { computed } from 'vue';
 import AppLogo from '@/app/components/AppLogo.vue';
@@ -23,6 +24,7 @@ import { index as reportsIndex } from '@/routes/reports';
 import { index as spreadsheetImportsIndex } from '@/routes/spreadsheet-imports';
 import { index as statisticalAnalysisIndex } from '@/routes/statistical-analysis';
 import { index as teamsIndex } from '@/routes/teams';
+import { index as usersIndex } from '@/routes/users';
 import {
     Sidebar,
     SidebarContent,
@@ -126,6 +128,14 @@ const mainNavItems = computed<NavItem[]>(() => {
                 current_team: page.props.currentTeam.slug,
             }),
             icon: Calculator,
+        });
+    }
+
+    if (isAdmin.value) {
+        items.push({
+            title: 'Usuários',
+            href: usersIndex(),
+            icon: Users,
         });
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Features\Reports\Services;
 
+use App\Features\Reports\Agents\Support\ReportCommentTextProcessor;
 use App\Infrastructure\AI\GeminiService;
 use App\Models\MonitoredSystem;
 use App\Models\Parameter;
@@ -32,6 +33,7 @@ class ReportEditorService
     public function __construct(
         private ConsolidatedReportService $reports,
         private GeminiService $ai,
+        private ReportCommentTextProcessor $textProcessor,
     ) {}
 
     /**
@@ -347,31 +349,62 @@ PROMPT, ['timeout' => 25]);
             $item = ReportItem::query()->whereBelongsTo($report)->whereKey($locked->report_item_id)->lockForUpdate()->firstOrFail();
 
             if ($decision === 'accept') {
-                if ($locked->base_updated_at?->utc()->format('Y-m-d H:i:s.u') !== $item->updated_at?->utc()->format('Y-m-d H:i:s.u')) {
+                if ($locked->base_updated_at?->utc()->format('Y-m-d H:i:s') !== $item->updated_at?->utc()->format('Y-m-d H:i:s')) {
                     throw ValidationException::withMessages(['suggestion' => 'A consideração mudou desde a análise. Gere novas sugestões.']);
                 }
 
-                if ($locked->original_text !== '' && ! str_contains((string) $item->comment, $locked->original_text)) {
-                    throw ValidationException::withMessages(['suggestion' => 'O trecho sugerido não existe mais na consideração.']);
+                $commentText = $this->textProcessor->extractPlainText($item->comment);
+                $metadata = $item->metadata ?? [];
+                $currentDocument = is_array($metadata['editor']['document'] ?? null)
+                    ? $metadata['editor']['document']
+                    : null;
+
+                if ($locked->original_text === '' || $commentText === '') {
+                    $newComment = $this->sanitizeHtml($this->textProcessor->buildParagraphsHtml($locked->replacement_text));
+                    $updatedDocument = $this->textProcessor->buildDocumentFromText($locked->replacement_text);
+                } else {
+                    $replacedHtml = $this->textProcessor->replaceInHtml(
+                        $item->comment,
+                        $locked->original_text,
+                        $locked->replacement_text,
+                    );
+
+                    if ($replacedHtml === null) {
+                        throw ValidationException::withMessages(['suggestion' => 'O trecho sugerido não existe mais na consideração.']);
+                    }
+
+                    $newComment = $this->sanitizeHtml($replacedHtml);
+                    $updatedDocument = $this->textProcessor->replaceInDocument(
+                        $currentDocument,
+                        $locked->original_text,
+                        $locked->replacement_text,
+                    );
                 }
 
-                $metadata = $item->metadata ?? [];
-                $metadata['editor']['document'] = null;
-
-                $commentText = trim(strip_tags((string) $item->comment));
-                $newComment = ($locked->original_text === '' || $commentText === '')
-                    ? '<p>'.e($locked->replacement_text).'</p>'
-                    : $this->sanitizeHtml(str_replace(
-                        $locked->original_text,
-                        e($locked->replacement_text),
-                        (string) $item->comment,
-                    ));
+                $metadata['editor'] = ['schema_version' => 1, 'document' => $updatedDocument];
 
                 $item->update([
                     'comment' => $newComment,
                     'show_data_results' => true,
                     'metadata' => $metadata,
                 ]);
+                $item->refresh();
+
+                $this->syncGroupedContent($item, $newComment, $updatedDocument);
+
+                $pendingSiblings = ReportSuggestion::query()
+                    ->where('report_item_id', $item->id)
+                    ->where('status', 'pending')
+                    ->whereKeyNot($locked->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($pendingSiblings as $sibling) {
+                    if ($sibling->original_text !== '' && $this->textProcessor->containsText($newComment, $sibling->original_text)) {
+                        $sibling->update(['base_updated_at' => $item->updated_at]);
+                    }
+                }
+
                 $this->reports->revision($item, $user, 'agent');
             }
 
@@ -438,6 +471,14 @@ PROMPT, ['timeout' => 25]);
             ->whereBelongsTo($system, 'monitoredSystem')
             ->orderBy('sort_order')
             ->orderBy('id');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function serializeItemForResponse(ReportItem $item, Team $team): array
+    {
+        return $this->serializeItem($item, $team);
     }
 
     /**
@@ -609,9 +650,9 @@ PROMPT, ['timeout' => 25]);
     }
 
     /**
-     * @param  array<string, mixed>  $document
+     * @param  array<string, mixed>|null  $document
      */
-    private function syncGroupedContent(ReportItem $item, string $html, array $document): void
+    private function syncGroupedContent(ReportItem $item, string $html, ?array $document): void
     {
         $rootId = $item->parent_report_item_id ?: $item->id;
         $members = ReportItem::query()

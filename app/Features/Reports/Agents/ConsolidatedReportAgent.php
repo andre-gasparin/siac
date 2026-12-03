@@ -3,6 +3,7 @@
 namespace App\Features\Reports\Agents;
 
 use App\Features\Reports\Agents\Support\ReportAgentToolRegistry;
+use App\Features\Reports\Agents\Support\ReportCommentTextProcessor;
 use App\Features\Reports\Services\ConsolidatedReportService;
 use App\Infrastructure\AI\GeminiService;
 use App\Models\Report;
@@ -21,6 +22,7 @@ class ConsolidatedReportAgent
         private GeminiService $ai,
         private ReportAgentToolRegistry $tools,
         private ConsolidatedReportService $reports,
+        private ReportCommentTextProcessor $textProcessor,
     ) {}
 
     /**
@@ -40,14 +42,29 @@ class ConsolidatedReportAgent
         ?string $instruction = null,
         array $messages = [],
     ): array {
-        $items = ReportItem::query()
+        $allItems = ReportItem::query()
             ->whereBelongsTo($report)
             ->with('monitoredSystem:id,name')
             ->orderBy('sort_order')
+            ->orderBy('id')
             ->get();
 
+        $items = $allItems->whereNull('parent_report_item_id')->values();
+        $groupedChildrenByParent = [];
+
+        foreach ($allItems as $candidateItem) {
+            if ($candidateItem->parent_report_item_id === null) {
+                continue;
+            }
+
+            $groupedChildrenByParent[(int) $candidateItem->parent_report_item_id][] = [
+                'system_id' => $candidateItem->monitored_system_id,
+                'system_name' => $candidateItem->monitoredSystem?->name,
+            ];
+        }
+
         $activity = [];
-        $prompt = $this->prompt($team, $report, $items, $mode, $instruction, $messages);
+        $prompt = $this->prompt($team, $report, $items, $groupedChildrenByParent, $mode, $instruction, $messages);
         $decision = $this->ai->generateJson($prompt, ['timeout' => 25]);
 
         if (! is_array($decision)) {
@@ -106,17 +123,25 @@ class ConsolidatedReportAgent
                         continue;
                     }
 
-                    $commentText = trim(strip_tags((string) $item->comment));
+                    $commentText = $this->textProcessor->extractPlainText($item->comment);
 
                     if ($commentText === '') {
+                        if ($mode === 'proofread') {
+                            continue;
+                        }
+
                         $original = '';
                     } else {
                         if ($original === $replacement) {
                             continue;
                         }
 
-                        if ($original === '' || ! str_contains($commentText, $original)) {
+                        if ($original === '' || ! $this->textProcessor->containsText($item->comment, $original)) {
                             $original = $commentText;
+                        }
+
+                        if ($original === $replacement) {
+                            continue;
                         }
                     }
 
@@ -171,12 +196,14 @@ class ConsolidatedReportAgent
 
     /**
      * @param  Collection<int, ReportItem>  $items
+     * @param  array<int, list<array{system_id: int|null, system_name: string|null}>>  $groupedChildrenByParent
      * @param  list<array{role: string, content: string}>  $messages
      */
     private function prompt(
         Team $team,
         Report $report,
-        $items,
+        Collection $items,
+        array $groupedChildrenByParent,
         string $mode,
         ?string $instruction,
         array $messages,
@@ -192,8 +219,9 @@ class ConsolidatedReportAgent
             'item_id' => $item->id,
             'system_id' => $item->monitored_system_id,
             'system_name' => $item->monitoredSystem?->name,
+            'grouped_systems' => $groupedChildrenByParent[$item->id] ?? [],
             'show_data_results' => (bool) $item->show_data_results,
-            'comment' => trim(strip_tags((string) $item->comment)),
+            'comment' => $this->textProcessor->extractPlainText($item->comment),
         ])->values()->all();
 
         $context = json_encode([
@@ -241,7 +269,7 @@ Retorne somente JSON válido no formato:
 
 Regras Essenciais:
 1. Data de Referência do Relatório: Utilize a data de referência ({$reportDateFormatted} / {$reportDateIso}) ao pesquisar medições em get_operational_metrics ou verificar fatos.
-2. Apenas Sistemas Habilitados: Ao gerar considerações ou comentários (ex.: "Faça o comentário das considerações"), gere sugestões EXCLUSIVAMENTE para os sistemas onde show_data_results é true. Sistemas com show_data_results = false estão DESABILITADOS e NUNCA devem receber sugestões ou comentários.
+2. Apenas Sistemas Habilitados: Ao gerar considerações ou comentários (ex.: "Faça o comentário das considerações"), gere sugestões EXCLUSIVAMENTE para os sistemas onde show_data_results é true. Sistemas com show_data_results = false estão DESABILITADOS e NUNCA devem receber sugestões ou comentários. Quando um item possuir grouped_systems, eles compartilham o mesmo cartão e considerações: analise as medições de todos os sistemas do grupo, mas retorne a sugestão sempre usando o item_id do item principal.
 3. Tratamento de Comentários:
    - Se o sistema habilitado já possui comentário preenchido, use esse comentário como base, aprimore com a nova análise do dia ({$reportDateFormatted}) e sugira a substituição em replacement_text.
    - Se o sistema habilitado não possuir comentário (estiver vazio), elabore um comentário técnico completo para ele baseado nas medições do dia e coloque original_text como "".

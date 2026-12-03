@@ -1400,3 +1400,263 @@ test('report delivery job and public access broadcast ReportDeliveryUpdatedEvent
     expect($event->broadcastOn()[0]->name)->toBe('private-reports.'.$report->id)
         ->and($event->broadcastAs())->toBe('ReportDeliveryUpdated');
 });
+
+test('accepting a proofreading suggestion on rich HTML preserves icons, formatting, charts, and TipTap document and returns updated item', function () {
+    $report = createConsolidatedReport($this);
+    $chartConfig = [
+        'id' => 'chart-1',
+        'title' => 'Evolução de Turbidez',
+        'height' => 300,
+        'startDate' => '2026-08-01',
+        'endDate' => '2026-08-04',
+        'teamSlug' => $this->team->slug,
+        'series' => [[
+            'parameter_id' => $this->parameter->id,
+            'label' => 'Turbidez',
+            'chart_type' => 'line',
+            'color' => '#2563eb',
+        ]],
+    ];
+    $document = [
+        'type' => 'doc',
+        'content' => [
+            [
+                'type' => 'paragraph',
+                'content' => [
+                    ['type' => 'reportIcon', 'attrs' => ['kind' => 'success']],
+                    ['type' => 'text', 'text' => ' '],
+                    ['type' => 'parameterReference', 'attrs' => ['ids' => [$this->parameter->id], 'label' => 'Turbidez']],
+                    ['type' => 'text', 'text' => ': Os '],
+                    ['type' => 'text', 'text' => 'resultado', 'marks' => [['type' => 'bold']]],
+                    ['type' => 'text', 'text' => ' está normal no período.'],
+                ],
+            ],
+            [
+                'type' => 'reportChart',
+                'attrs' => $chartConfig,
+            ],
+        ],
+    ];
+    $html = '<p><span class="report-icon report-icon-success" data-report-icon="success">✓</span> '
+        .'<strong data-parameter-ids="['.$this->parameter->id.']">Turbidez</strong>: '
+        .'Os <strong>resultado</strong> est&aacute;&nbsp;normal no per&iacute;odo.</p>'
+        .'<div data-report-chart="chart-1" data-chart-id="chart-1" data-chart-config=\''.json_encode($chartConfig).'\'>Gráfico: Evolução de Turbidez</div>';
+
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => $html,
+        'metadata' => ['editor' => ['schema_version' => 1, 'document' => $document]],
+    ]);
+
+    app()->instance(GeminiService::class, new class($item) extends GeminiService
+    {
+        public function __construct(private ReportItem $item) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [[
+                'item_id' => $this->item->id,
+                'original_text' => 'resultado está',
+                'replacement_text' => 'resultados estão',
+                'reason' => 'Concordância nominal e verbal.',
+            ]]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+            'instruction' => 'Correção ortográfica nos comentários',
+        ])->assertOk()
+        ->assertJsonPath('count', 1);
+
+    $suggestion = ReportSuggestion::query()->firstOrFail();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestion]), [
+            'decision' => 'accept',
+        ])->assertOk()
+        ->assertJsonPath('status', 'accepted')
+        ->assertJsonPath('item.id', $item->id)
+        ->assertJsonPath('item.document.content.1.type', 'reportChart')
+        ->assertJsonPath('item.html', fn (string $value): bool => str_contains($value, 'resultados estão')
+            && str_contains($value, 'data-report-icon="success"')
+            && str_contains($value, 'data-report-chart="chart-1"'));
+
+    $item->refresh();
+    expect($item->comment)->toContain('resultados estão')
+        ->and($item->comment)->toContain('data-report-icon="success"')
+        ->and($item->comment)->toContain('data-report-chart="chart-1"')
+        ->and($item->metadata['editor']['document']['content'][0]['content'][4]['text'])->toBe('resultados estão')
+        ->and($item->metadata['editor']['document']['content'][1]['type'])->toBe('reportChart');
+});
+
+test('accepting multiple suggestions sequentially on the same report item succeeds without conflict', function () {
+    $report = createConsolidatedReport($this);
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Os resultado está normal.</p><p>A analise foi concluida.</p>',
+    ]);
+
+    app()->instance(GeminiService::class, new class($item) extends GeminiService
+    {
+        public function __construct(private ReportItem $item) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [
+                [
+                    'item_id' => $this->item->id,
+                    'original_text' => 'resultado está',
+                    'replacement_text' => 'resultados estão',
+                    'reason' => 'Concordância.',
+                ],
+                [
+                    'item_id' => $this->item->id,
+                    'original_text' => 'analise foi concluida',
+                    'replacement_text' => 'análise foi concluída',
+                    'reason' => 'Acentuação.',
+                ],
+            ]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+        ])->assertOk()
+        ->assertJsonPath('count', 2);
+
+    $suggestions = ReportSuggestion::query()->orderBy('id')->get();
+    expect($suggestions)->toHaveCount(2);
+
+    $this->travel(2)->seconds();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestions[0]]), [
+            'decision' => 'accept',
+        ])->assertOk()
+        ->assertJsonPath('status', 'accepted');
+
+    $this->travel(2)->seconds();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestions[1]]), [
+            'decision' => 'accept',
+        ])->assertOk()
+        ->assertJsonPath('status', 'accepted');
+
+    $item->refresh();
+    expect($item->comment)->toContain('resultados estão')
+        ->and($item->comment)->toContain('análise foi concluída');
+});
+
+test('consolidated report agent ignores grouped child items and syncs accepted suggestions to grouped children', function () {
+    $report = createConsolidatedReport($this);
+
+    $parentItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Os parametro está estavel.</p>',
+    ]);
+
+    $childItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->otherSystem->id,
+        'parent_report_item_id' => $parentItem->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Os parametro está estavel.</p>',
+    ]);
+
+    app()->instance(GeminiService::class, new class($parentItem, $childItem) extends GeminiService
+    {
+        public function __construct(private ReportItem $parentItem, private ReportItem $childItem) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [
+                [
+                    'item_id' => $this->parentItem->id,
+                    'original_text' => 'parametro está estavel',
+                    'replacement_text' => 'parâmetros estão estáveis',
+                    'reason' => 'Concordância e acentuação.',
+                ],
+                [
+                    'item_id' => $this->childItem->id,
+                    'original_text' => 'parametro está estavel',
+                    'replacement_text' => 'duplicado no filho',
+                    'reason' => 'Não deve ser criado.',
+                ],
+            ]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+        ])->assertOk()
+        ->assertJsonPath('count', 1)
+        ->assertJsonPath('suggestions.0.report_item_id', $parentItem->id);
+
+    expect(ReportSuggestion::query()->where('report_item_id', $childItem->id)->exists())->toBeFalse();
+
+    $suggestion = ReportSuggestion::query()->where('report_item_id', $parentItem->id)->firstOrFail();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestion]), [
+            'decision' => 'accept',
+        ])->assertOk();
+
+    expect($parentItem->refresh()->comment)->toContain('parâmetros estão estáveis')
+        ->and($childItem->refresh()->comment)->toContain('parâmetros estão estáveis');
+});
+
+test('consolidated report agent proofread mode skips enabled systems with empty comments', function () {
+    $report = createConsolidatedReport($this);
+
+    $emptyItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => null,
+    ]);
+
+    app()->instance(GeminiService::class, new class($emptyItem) extends GeminiService
+    {
+        public function __construct(private ReportItem $emptyItem) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [[
+                'item_id' => $this->emptyItem->id,
+                'original_text' => '',
+                'replacement_text' => 'Texto inventado em modo revisão.',
+                'reason' => 'Inválido em proofread.',
+            ]]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+            'instruction' => 'Correção ortográfica nos comentários',
+        ])->assertOk()
+        ->assertJsonPath('count', 0);
+
+    expect(ReportSuggestion::query()->count())->toBe(0);
+});

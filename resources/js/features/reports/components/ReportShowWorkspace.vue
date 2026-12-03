@@ -154,6 +154,7 @@ const sections = ref<SystemSection[]>(
     })),
 );
 const resolvingSuggestions = reactive<Record<number, boolean>>({});
+const suggestionErrors = reactive<Record<number, string>>({});
 
 watch(
     () => props.systems,
@@ -924,17 +925,29 @@ function sendAgain() {
 }
 
 function addAgentSuggestions(suggestions: ConsolidatedSuggestion[]) {
+    let needsReload = false;
+
     for (const suggestion of suggestions) {
         const system = sections.value.find(
             (section) => section.id === suggestion.system_id,
         );
 
+        if (!system?.item) {
+            needsReload = true;
+            continue;
+        }
+
         if (
-            system?.item &&
             !system.item.suggestions.some((item) => item.id === suggestion.id)
         ) {
             system.item.suggestions.push(suggestion);
         }
+    }
+
+    if (needsReload) {
+        router.reload({
+            only: ['systems'],
+        });
     }
 }
 
@@ -965,38 +978,26 @@ async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
         return;
     }
 
-    resolvingSuggestions[id] = true;
+    const targetSection = sections.value.find((section) =>
+        section.item?.suggestions.some((item) => item.id === id),
+    );
 
-    for (const section of sections.value) {
-        if (!section.item?.suggestions) {
-            continue;
-        }
-
-        const index = section.item.suggestions.findIndex(
-            (item) => item.id === id,
-        );
-
-        if (index !== -1) {
-            const suggestion = section.item.suggestions[index];
-
-            if (decision === 'accept' && section.item) {
-                if (!section.item.comment || !suggestion.original_text) {
-                    section.item.comment = `<p>${suggestion.replacement_text}</p>`;
-                } else {
-                    section.item.comment = section.item.comment.replace(
-                        suggestion.original_text,
-                        suggestion.replacement_text,
-                    );
-                }
-            }
-
-            section.item.suggestions.splice(index, 1);
-            break;
-        }
+    if (
+        decision === 'accept' &&
+        targetSection &&
+        dirtySystems[targetSection.id] &&
+        !window.confirm(
+            'Existem alterações ainda não salvas no editor deste sistema. Deseja descartá-las para aplicar a sugestão da IA?',
+        )
+    ) {
+        return;
     }
 
+    resolvingSuggestions[id] = true;
+    delete suggestionErrors[id];
+
     try {
-        await fetch(
+        const response = await fetch(
             updateSuggestion.url({
                 current_team: props.currentTeam.slug,
                 report: props.report.id,
@@ -1014,9 +1015,46 @@ async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
             },
         );
 
-        router.reload();
+        if (!response.ok) {
+            const payload = await response.json().catch(() => null);
+            suggestionErrors[id] =
+                payload?.errors?.suggestion?.[0] ??
+                payload?.message ??
+                'Não foi possível aplicar a sugestão. Gere novas sugestões e tente novamente.';
+
+            return;
+        }
+
+        const result = await response.json();
+
+        if (targetSection?.item) {
+            const index = targetSection.item.suggestions.findIndex(
+                (item) => item.id === id,
+            );
+
+            if (index !== -1) {
+                targetSection.item.suggestions.splice(index, 1);
+            }
+
+            if (decision === 'accept' && result.item) {
+                targetSection.item.comment = result.item.html;
+                targetSection.item.document = result.item.document;
+                targetSection.item.charts = result.item.charts;
+                targetSection.item.show_data_results =
+                    result.item.show_data_results;
+                targetSection.item.updated_at = result.item.updated_at;
+                dirtySystems[targetSection.id] = false;
+                editorReloadTriggers[targetSection.id] =
+                    (editorReloadTriggers[targetSection.id] ?? 0) + 1;
+            }
+        }
+
+        router.reload({
+            only: ['systems', 'activities'],
+        });
     } catch {
-        router.reload();
+        suggestionErrors[id] =
+            'Erro de conexão ao processar a sugestão. Tente novamente.';
     } finally {
         delete resolvingSuggestions[id];
     }
@@ -1403,6 +1441,7 @@ onUnmounted(() => {
                         :systems="systems"
                         :report-date-reference="report.date_reference"
                         :resolving-suggestions="resolvingSuggestions"
+                        :suggestion-errors="suggestionErrors"
                         :is-lateral-mode="true"
                         :has-next-system="hasNextSystem(activeLateralSystem.id)"
                         :focus-signal="
@@ -1462,6 +1501,7 @@ onUnmounted(() => {
                         :systems="systems"
                         :report-date-reference="report.date_reference"
                         :resolving-suggestions="resolvingSuggestions"
+                        :suggestion-errors="suggestionErrors"
                         :has-next-system="hasNextSystem(system.id)"
                         :display-signal="displaySignal"
                         :focus-signal="focusSignals[system.id] ?? null"
@@ -1521,7 +1561,7 @@ onUnmounted(() => {
             @open="agentOpen = true"
             @close="agentOpen = false"
             @suggestions="addAgentSuggestions"
-            @focus="focusSystem"
+            @focus="(systemId) => focusSystem(systemId, true)"
         />
 
         <!-- Modal de Confirmação para Finalizar Relatório -->

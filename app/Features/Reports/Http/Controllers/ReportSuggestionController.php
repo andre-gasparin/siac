@@ -61,6 +61,14 @@ class ReportSuggestionController extends Controller
             $validated['decision'],
         );
 
-        return response()->json(['id' => $resolved->id, 'status' => $resolved->status]);
+        $resolved->load('reportItem');
+
+        return response()->json([
+            'id' => $resolved->id,
+            'status' => $resolved->status,
+            'item' => $resolved->reportItem
+                ? $editor->serializeItemForResponse($resolved->reportItem, $current_team)
+                : null,
+        ]);
     }
 }
