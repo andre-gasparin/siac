@@ -547,6 +547,7 @@ PROMPT, ['timeout' => 25]);
             ->allowElement('span', ['class', 'data-report-icon', 'data-parameter-ids', 'style'])
             ->allowElement('mark', ['data-color', 'style'])
             ->allowElement('div', ['class', 'data-report-chart', 'data-chart-id', 'data-chart-config'])
+            ->allowAttribute('class', ['img', 'span', 'div'])
             ->withAttributeSanitizer($this->colorAttributeSanitizer())
             ->withMaxInputLength(1_000_000);
 

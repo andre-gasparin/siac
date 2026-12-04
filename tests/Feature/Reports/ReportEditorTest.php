@@ -96,6 +96,40 @@ test('first save creates a draft and repeated saves are idempotent while sanitiz
         ->and(ReportItem::count())->toBe(1);
 });
 
+test('editor preserves v72 report icon images while stripping arbitrary inline svg', function () {
+    $document = [
+        'type' => 'doc',
+        'content' => [
+            [
+                'type' => 'paragraph',
+                'content' => [
+                    ['type' => 'reportIcon', 'attrs' => ['kind' => 'success']],
+                    ['type' => 'text', 'text' => ' Cloro Livre: em conformidade.'],
+                ],
+            ],
+        ],
+    ];
+
+    $html = '<p><span data-report-icon="success" class="report-icon report-icon-success">'
+        .'<img src="/images/report-icons/conformidade.svg" alt="Conformidade" width="20" height="20" class="siac-marcador">'
+        .'</span> Cloro Livre: em conformidade.<svg onload="alert(1)"><circle cx="5" cy="5" r="5"/></svg></p>';
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.editor.update', $this->team), [
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+            'document' => $document,
+            'html' => $html,
+            'hide_data' => false,
+            'is_stopped' => false,
+        ])
+        ->assertOk()
+        ->assertJsonPath('item.html', fn (string $value): bool => str_contains($value, 'data-report-icon="success"')
+            && str_contains($value, 'src="/images/report-icons/conformidade.svg"')
+            && str_contains($value, 'class="siac-marcador"')
+            && ! str_contains($value, '<svg'));
+});
+
 test('completed legacy reports remain completed and stale edits return a conflict', function () {
     $report = Report::create([
         'team_id' => $this->team->id,

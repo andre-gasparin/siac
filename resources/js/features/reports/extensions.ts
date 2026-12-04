@@ -1,15 +1,13 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import Image from '@tiptap/extension-image';
 import { VueNodeViewRenderer } from '@tiptap/vue-3';
+import {
+    getReportIconMeta,
+    normalizeReportIconKind,
+    resolveReportIconKindFromSrc,
+} from '@/features/reports/reportIcons';
 import ReportChartNodeView from './components/ReportChartNodeView.vue';
 import ReportImageNodeView from './components/ReportImageNodeView.vue';
-
-const iconLabels: Record<string, string> = {
-    error: '✕',
-    warning: '⚠',
-    success: '✓',
-    info: 'ⓘ',
-};
 
 export const ReportIcon = Node.create({
     name: 'reportIcon',
@@ -18,21 +16,58 @@ export const ReportIcon = Node.create({
     atom: true,
 
     addAttributes() {
-        return { kind: { default: 'info' } };
+        return {
+            kind: {
+                default: 'info',
+                parseHTML: (element) =>
+                    normalizeReportIconKind(
+                        element.getAttribute('data-report-icon'),
+                    ),
+            },
+        };
     },
 
     parseHTML() {
-        return [{ tag: 'span[data-report-icon]' }];
+        return [
+            { tag: 'span[data-report-icon]' },
+            {
+                tag: 'img.siac-marcador[src]',
+                getAttrs: (element) => {
+                    if (typeof element === 'string') {
+                        return false;
+                    }
+
+                    const kind = resolveReportIconKindFromSrc(
+                        element.getAttribute('src'),
+                    );
+
+                    return kind ? { kind } : false;
+                },
+            },
+        ];
     },
 
     renderHTML({ node, HTMLAttributes }) {
+        const kind = normalizeReportIconKind(node.attrs.kind);
+        const meta = getReportIconMeta(kind);
+
         return [
             'span',
             mergeAttributes(HTMLAttributes, {
-                'data-report-icon': node.attrs.kind,
-                class: `report-icon report-icon-${node.attrs.kind}`,
+                'data-report-icon': kind,
+                class: `report-icon report-icon-${kind}`,
             }),
-            iconLabels[node.attrs.kind] ?? iconLabels.info,
+            [
+                'img',
+                {
+                    src: meta.src,
+                    alt: meta.alt,
+                    width: '20',
+                    height: '20',
+                    class: 'siac-marcador',
+                    draggable: 'false',
+                },
+            ],
         ];
     },
 });
@@ -134,6 +169,14 @@ export const ReportChart = Node.create({
 
 export const ResizableImage = Image.extend({
     name: 'image',
+
+    parseHTML() {
+        return [
+            {
+                tag: 'img[src]:not(.siac-marcador)',
+            },
+        ];
+    },
 
     addAttributes() {
         return {

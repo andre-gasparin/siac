@@ -1,3 +1,4 @@
+import { REPORT_ICON_MAP } from '@/features/reports/reportIcons';
 import type {
     ReportCommentTemplate,
     ReportIconKind,
@@ -10,6 +11,8 @@ export interface QuickCommentStatusOption {
     colorClass: string;
     badgeClass: string;
     previewSymbol: string;
+    iconSrc: string;
+    iconAlt: string;
 }
 
 export const quickCommentStatusOptions: QuickCommentStatusOption[] = [
@@ -20,6 +23,8 @@ export const quickCommentStatusOptions: QuickCommentStatusOption[] = [
         badgeClass:
             'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
         previewSymbol: '✓',
+        iconSrc: REPORT_ICON_MAP.success.src,
+        iconAlt: REPORT_ICON_MAP.success.alt,
     },
     {
         value: 'warning',
@@ -28,6 +33,8 @@ export const quickCommentStatusOptions: QuickCommentStatusOption[] = [
         badgeClass:
             'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
         previewSymbol: '⚠',
+        iconSrc: REPORT_ICON_MAP.warning.src,
+        iconAlt: REPORT_ICON_MAP.warning.alt,
     },
     {
         value: 'error',
@@ -36,6 +43,8 @@ export const quickCommentStatusOptions: QuickCommentStatusOption[] = [
         badgeClass:
             'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300',
         previewSymbol: '✕',
+        iconSrc: REPORT_ICON_MAP.error.src,
+        iconAlt: REPORT_ICON_MAP.error.alt,
     },
     {
         value: 'info',
@@ -44,6 +53,8 @@ export const quickCommentStatusOptions: QuickCommentStatusOption[] = [
         badgeClass:
             'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300',
         previewSymbol: 'ⓘ',
+        iconSrc: REPORT_ICON_MAP.info.src,
+        iconAlt: REPORT_ICON_MAP.info.alt,
     },
 ];
 

@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
                                         >
                                             <ReportQuickCommentStatusIcon
                                                 :status="template.status"
-                                                size-class="size-2.5"
+                                                size-class="size-3.5"
                                                 inherit-color
                                             />
                                             {{
@@ -492,12 +492,14 @@ onBeforeUnmount(() => {
                         Prévia no editor
                     </p>
                     <p class="leading-relaxed">
-                        <span
+                        <img
                             v-if="selectedStatusOption"
-                            class="mr-1 font-bold"
-                            :class="selectedStatusOption.colorClass"
-                            >{{ selectedStatusOption.previewSymbol }}</span
-                        >
+                            :src="selectedStatusOption.iconSrc"
+                            :alt="selectedStatusOption.iconAlt"
+                            width="20"
+                            height="20"
+                            class="siac-marcador"
+                        />
                         <strong v-if="formattedParametersPreview">
                             {{ formattedParametersPreview }}
                         </strong>

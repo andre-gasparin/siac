@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Loader2 } from '@lucide/vue';
 import { computed, reactive, watch } from 'vue';
+import { hydrateReportIconsInHtml } from '@/features/reports/reportIcons';
 import type { ReportChartConfig } from '@/features/reports/types';
 import { data as chartDataRoute } from '@/routes/reports/charts';
 import EChartRenderer from '@/shared/components/charts/EChartRenderer.vue';
@@ -95,15 +96,17 @@ const segments = computed<CommentSegment[]>(() => {
         return [];
     }
 
+    const normalizedHtml = hydrateReportIconsInHtml(props.html);
+
     if (typeof DOMParser === 'undefined') {
-        return [{ type: 'html', key: 'html-0', html: props.html }];
+        return [{ type: 'html', key: 'html-0', html: normalizedHtml }];
     }
 
     const byId = new Map<string, Partial<ReportChartConfig>>();
     const ordered: Array<Partial<ReportChartConfig>> = [];
     collectDocumentCharts(props.document, byId, ordered);
 
-    const parsed = new DOMParser().parseFromString(props.html, 'text/html');
+    const parsed = new DOMParser().parseFromString(normalizedHtml, 'text/html');
     const result: CommentSegment[] = [];
     let htmlBuffer = '';
     let segmentIndex = 0;

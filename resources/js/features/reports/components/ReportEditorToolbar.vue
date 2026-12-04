@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import {
-    AlertTriangle,
     BarChart3,
     Bold,
-    Check,
     ChevronDown,
     Copy,
     Eraser,
     Highlighter,
     Image as ImageIcon,
-    Info,
     Italic,
     MessageSquarePlus,
     Redo2,
@@ -19,11 +16,14 @@ import {
     Superscript as SuperscriptIcon,
     Underline as UnderlineIcon,
     Undo2,
-    X,
 } from '@lucide/vue';
 import type { Editor } from '@tiptap/vue-3';
 import { onClickOutside } from '@vueuse/core';
 import { ref } from 'vue';
+import {
+    hydrateReportIconsInHtml,
+    REPORT_ICON_MAP,
+} from '@/features/reports/reportIcons';
 import type { ReportContext } from '@/features/reports/types';
 
 const selectedInlineParameterIds = defineModel<number[]>(
@@ -146,7 +146,13 @@ function handleImageFileSelected(event: Event) {
                 title="Inserir: ícone conformidade + Os parâmetros analisados apresentaram resultados em conformidade com a especificação e/ou recomendação."
                 @click="emit('insertCheckPhrase')"
             >
-                <Check class="size-3.5 text-emerald-600" />
+                <img
+                    :src="REPORT_ICON_MAP.success.src"
+                    class="siac-editor-botao-icone"
+                    width="21"
+                    height="21"
+                    alt=""
+                />
                 <span>100%</span>
             </button>
 
@@ -206,8 +212,11 @@ function handleImageFileSelected(event: Event) {
                         <div
                             class="max-h-48 overflow-y-auto rounded-lg border bg-muted/30 p-2.5 text-xs leading-relaxed text-foreground select-text"
                             v-html="
-                                context.latest_comment.html ||
-                                '<p class=\'text-muted-foreground italic\'>Sem conteúdo textual.</p>'
+                                context.latest_comment.html
+                                    ? hydrateReportIconsInHtml(
+                                          context.latest_comment.html,
+                                      )
+                                    : '<p class=\'text-muted-foreground italic\'>Sem conteúdo textual.</p>'
                             "
                         />
 
@@ -348,38 +357,62 @@ function handleImageFileSelected(event: Event) {
             <button
                 type="button"
                 data-test="insert-icon-info"
-                class="editor-action text-blue-600"
+                class="editor-action"
                 title="Inserir ícone de informação"
                 @click="emit('insertIcon', 'info')"
             >
-                <Info class="size-4" />
+                <img
+                    :src="REPORT_ICON_MAP.info.src"
+                    class="siac-editor-botao-icone"
+                    width="21"
+                    height="21"
+                    alt=""
+                />
             </button>
             <button
                 type="button"
                 data-test="insert-icon-error"
-                class="editor-action text-red-600"
+                class="editor-action"
                 title="Inserir ícone de erro"
                 @click="emit('insertIcon', 'error')"
             >
-                <X class="size-4" />
+                <img
+                    :src="REPORT_ICON_MAP.error.src"
+                    class="siac-editor-botao-icone"
+                    width="21"
+                    height="21"
+                    alt=""
+                />
             </button>
             <button
                 type="button"
                 data-test="insert-icon-warning"
-                class="editor-action text-amber-500"
+                class="editor-action"
                 title="Inserir ícone de atenção"
                 @click="emit('insertIcon', 'warning')"
             >
-                <AlertTriangle class="size-4" />
+                <img
+                    :src="REPORT_ICON_MAP.warning.src"
+                    class="siac-editor-botao-icone"
+                    width="21"
+                    height="21"
+                    alt=""
+                />
             </button>
             <button
                 type="button"
                 data-test="insert-icon-success"
-                class="editor-action text-emerald-600"
+                class="editor-action"
                 title="Inserir ícone de conformidade"
                 @click="emit('insertIcon', 'success')"
             >
-                <Check class="size-4" />
+                <img
+                    :src="REPORT_ICON_MAP.success.src"
+                    class="siac-editor-botao-icone"
+                    width="21"
+                    height="21"
+                    alt=""
+                />
             </button>
 
             <div class="mx-1 h-5 w-px bg-border/60" />
