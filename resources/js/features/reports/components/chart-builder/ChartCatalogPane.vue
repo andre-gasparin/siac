@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {
     ArrowDown,
+    ArrowRightLeft,
     ArrowUp,
     Check,
+    ChevronDown,
+    ChevronRight,
     History,
     Info,
     Loader2,
@@ -48,10 +51,13 @@ const emit = defineEmits<{
 
 const searchInput = ref<HTMLInputElement | null>(null);
 const activeHelp = ref<'series' | 'favorites' | null>(null);
+const expandedSystems = ref<Set<string>>(new Set());
 
 const selectedIdSet = computed(
     () => new Set(props.selectedSeries.map((s) => s.parameter_id)),
 );
+
+const hasActiveSearch = computed(() => props.searchQuery.trim().length > 0);
 
 const groupedCatalog = computed(() => {
     const groups: Array<{ system: string; items: ReportParameter[] }> = [];
@@ -112,6 +118,47 @@ function categoryBadgeClass(category?: string | null): string {
     }
 }
 
+const allSystemsExpanded = computed(
+    () =>
+        groupedCatalog.value.length > 0 &&
+        groupedCatalog.value.every((g) => expandedSystems.value.has(g.system)),
+);
+
+const allSystemsCollapsed = computed(() => expandedSystems.value.size === 0);
+
+function isSystemExpanded(systemName: string): boolean {
+    return hasActiveSearch.value || expandedSystems.value.has(systemName);
+}
+
+function toggleSystem(systemName: string) {
+    const next = new Set(expandedSystems.value);
+
+    if (next.has(systemName)) {
+        next.delete(systemName);
+    } else {
+        next.add(systemName);
+    }
+
+    expandedSystems.value = next;
+}
+
+function expandAllSystems() {
+    expandedSystems.value = new Set(
+        groupedCatalog.value.map((group) => group.system),
+    );
+}
+
+function collapseAllSystems() {
+    expandedSystems.value = new Set();
+}
+
+function isSoleSelected(parameterId: number): boolean {
+    return (
+        props.selectedSeries.length === 1 &&
+        props.selectedSeries[0].parameter_id === parameterId
+    );
+}
+
 function toggleHelp(key: 'series' | 'favorites') {
     activeHelp.value = activeHelp.value === key ? null : key;
 }
@@ -120,7 +167,7 @@ function focusSearch() {
     searchInput.value?.focus();
 }
 
-defineExpose({ focusSearch });
+defineExpose({ focusSearch, collapseAllSystems });
 </script>
 
 <template>
@@ -373,14 +420,38 @@ defineExpose({ focusSearch });
                     </div>
 
                     <div
+                        v-if="groupedCatalog.length > 0"
+                        class="mb-2 flex items-center justify-end gap-1"
+                    >
+                        <button
+                            type="button"
+                            data-test="expand-all-systems"
+                            :disabled="allSystemsExpanded || hasActiveSearch"
+                            class="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-bold text-sky-800 transition hover:bg-muted disabled:opacity-40 dark:text-sky-300"
+                            @click="expandAllSystems"
+                        >
+                            Expandir tudo
+                        </button>
+                        <button
+                            type="button"
+                            data-test="collapse-all-systems"
+                            :disabled="allSystemsCollapsed || hasActiveSearch"
+                            class="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-bold text-sky-800 transition hover:bg-muted disabled:opacity-40 dark:text-sky-300"
+                            @click="collapseAllSystems"
+                        >
+                            Compactar tudo
+                        </button>
+                    </div>
+
+                    <div
                         v-if="activeHelp === 'series'"
                         class="mb-2 rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 text-[11px] leading-relaxed text-sky-950 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100"
                     >
-                        Clique no card para exibir apenas o parâmetro escolhido.
-                        Com 3 ou mais séries selecionadas, essa substituição
-                        exige confirmação. Use <strong>+</strong> para
-                        acrescentar uma série ou <strong>×</strong> para remover
-                        individualmente, sem confirmação.
+                        Use <strong>+</strong> para acrescentar o parâmetro ao
+                        gráfico ou o botão de <strong>substituir</strong> para
+                        remover todas as séries atuais e manter apenas o
+                        parâmetro escolhido. Com 3 ou mais séries selecionadas,
+                        a substituição exige confirmação.
                     </div>
 
                     <div
@@ -390,57 +461,89 @@ defineExpose({ focusSearch });
                         Nenhum parâmetro encontrado.
                     </div>
 
-                    <div v-else class="space-y-2.5">
+                    <div v-else class="space-y-2">
                         <div
                             v-for="group in groupedCatalog"
                             :key="group.system"
+                            data-test="catalog-system-group"
                             class="overflow-hidden rounded-lg border border-border bg-background"
                         >
-                            <h3
-                                class="border-b border-border bg-sky-50/80 px-2.5 py-2 text-[11px] font-bold text-sky-900 dark:bg-sky-950/40 dark:text-sky-200"
+                            <button
+                                type="button"
+                                data-test="catalog-system-toggle"
+                                :aria-expanded="isSystemExpanded(group.system)"
+                                class="flex w-full items-center justify-between gap-2 bg-sky-50/80 px-2.5 py-2 text-left text-[11px] font-bold text-sky-900 transition hover:bg-sky-100/80 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                                @click="toggleSystem(group.system)"
                             >
-                                {{ group.system }}
-                            </h3>
-                            <div class="divide-y divide-border/70">
+                                <span class="flex min-w-0 items-center gap-1.5">
+                                    <ChevronDown
+                                        v-if="isSystemExpanded(group.system)"
+                                        class="size-3.5 shrink-0"
+                                    />
+                                    <ChevronRight
+                                        v-else
+                                        class="size-3.5 shrink-0"
+                                    />
+                                    <span class="truncate">{{
+                                        group.system
+                                    }}</span>
+                                </span>
+                                <span
+                                    class="shrink-0 rounded bg-sky-100/80 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-800 dark:bg-sky-900/60 dark:text-sky-300"
+                                >
+                                    {{ group.items.length }}
+                                </span>
+                            </button>
+                            <div
+                                v-if="isSystemExpanded(group.system)"
+                                class="divide-y divide-border/70 border-t border-border"
+                            >
                                 <div
                                     v-for="param in group.items"
                                     :key="param.id"
-                                    role="button"
-                                    tabindex="0"
                                     data-test="chart-parameter-option"
-                                    :title="`Clique no card para substituir a composição atual por ${param.name}`"
-                                    class="flex cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition"
+                                    class="flex items-center gap-2 px-2.5 py-2 text-left transition"
                                     :class="
                                         selectedIdSet.has(param.id)
                                             ? 'bg-emerald-50/70 dark:bg-emerald-950/30'
-                                            : 'hover:bg-muted/60'
-                                    "
-                                    @click="emit('select-single', param)"
-                                    @keydown.enter.prevent="
-                                        emit('select-single', param)
-                                    "
-                                    @keydown.space.prevent="
-                                        emit('select-single', param)
+                                            : ''
                                     "
                                 >
-                                    <span
-                                        v-if="selectedIdSet.has(param.id)"
-                                        title="Série já adicionada"
-                                        class="grid size-6 shrink-0 place-items-center rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300"
+                                    <div
+                                        class="flex shrink-0 items-center gap-1"
                                     >
-                                        <Check class="size-3.5" />
-                                    </span>
-                                    <button
-                                        v-else
-                                        type="button"
-                                        data-test="add-parameter-btn"
-                                        :aria-label="`Adicionar ${param.name} como série ao gráfico`"
-                                        title="Adicionar série"
-                                        class="grid size-6 shrink-0 place-items-center rounded-md border border-sky-300 bg-sky-50 text-sky-700 transition hover:border-sky-500 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
-                                        @click.stop="emit('add-series', param)"
-                                    >
-                                        <Plus class="size-3.5" />
-                                    </button>
+                                        <span
+                                            v-if="selectedIdSet.has(param.id)"
+                                            title="Série já adicionada"
+                                            class="grid size-6 shrink-0 place-items-center rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300"
+                                        >
+                                            <Check class="size-3.5" />
+                                        </span>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            data-test="add-parameter-btn"
+                                            :aria-label="`Adicionar ${param.name} como série ao gráfico`"
+                                            title="Adicionar série"
+                                            class="grid size-6 shrink-0 place-items-center rounded-md border border-sky-300 bg-sky-50 text-sky-700 transition hover:border-sky-500 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                                            @click="emit('add-series', param)"
+                                        >
+                                            <Plus class="size-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-test="replace-parameter-btn"
+                                            :disabled="isSoleSelected(param.id)"
+                                            :aria-label="`Substituir todas as séries por ${param.name}`"
+                                            title="Substituir todas as séries por este parâmetro"
+                                            class="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/50 text-muted-foreground transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:border-amber-700 dark:hover:bg-amber-950/60 dark:hover:text-amber-300"
+                                            @click="
+                                                emit('select-single', param)
+                                            "
+                                        >
+                                            <ArrowRightLeft class="size-3.5" />
+                                        </button>
+                                    </div>
                                     <div class="min-w-0 flex-1">
                                         <strong
                                             class="block truncate text-xs font-semibold text-foreground"

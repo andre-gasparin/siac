@@ -360,6 +360,18 @@ async function fetchFavorites() {
 
         if (response.ok) {
             favorites.value = await response.json();
+
+            if (originFavoriteId.value && originBaseline.value === null) {
+                const matched = favorites.value.find(
+                    (f) => f.id === originFavoriteId.value,
+                );
+
+                if (matched) {
+                    originBaseline.value = buildFavoriteBaseline(matched);
+                } else {
+                    originFavoriteId.value = null;
+                }
+            }
         }
     } catch {
         favorites.value = [];
@@ -443,11 +455,12 @@ function resetState() {
     libraryTab.value = 'create';
     inspectorTab.value = 'series';
     expandedSeriesIds.value = new Set();
+    catalogPaneRef.value?.collapseAllSystems();
     searchQuery.value = '';
     favoritesSearch.value = '';
     previewSeries.value = [];
     previewError.value = '';
-    originFavoriteId.value = null;
+    originFavoriteId.value = props.initialChart?.originFavoriteId ?? null;
     originBaseline.value = null;
 
     void fetchCatalogParameters();
@@ -737,6 +750,77 @@ function handleResetTitle() {
 }
 
 // Favorites operations
+function buildFavoriteBaseline(template: ChartFavoriteTemplate): string {
+    const opts = template.options ?? {};
+    const usedColors: string[] = [];
+    const mappedSeries: EditableSeries[] = template.series
+        .slice(0, MAX_SERIES)
+        .map((s, idx) => {
+            const color = s.color || pickNextColor(usedColors, idx);
+            usedColors.push(color);
+            const paramMin = normalizeNullableNumber(
+                s.parameter_min ?? s.min_val,
+            );
+            const paramMax = normalizeNullableNumber(
+                s.parameter_max ?? s.max_val,
+            );
+
+            return {
+                parameter_id: s.parameter_id,
+                label: s.label,
+                system_name: s.system_name || 'Sistema',
+                category: s.category ?? null,
+                unit: s.unit ?? null,
+                tag: s.tag ?? null,
+                decimals: s.decimals ?? 2,
+                chart_type: s.chart_type || 'line',
+                color,
+                stroke_width: s.stroke_width ?? 2,
+                axis_position: normalizeAxisPosition(s.axis_position),
+                smooth:
+                    typeof s.smooth === 'boolean'
+                        ? s.smooth
+                        : (s.chart_type || 'line') === 'line',
+                min_val: null,
+                max_val: null,
+                parameter_min: paramMin,
+                parameter_max: paramMax,
+                show_limits:
+                    typeof s.show_limits === 'boolean'
+                        ? s.show_limits
+                        : idx === 0 && (paramMin !== null || paramMax !== null),
+                show_points: s.show_points !== false,
+                show_values: Boolean(s.show_values),
+            };
+        });
+
+    const isManual = Boolean(opts.manual_title && opts.title);
+
+    return buildFavoriteSettingsKey({
+        series: mappedSeries,
+        manualTitle: isManual,
+        title: isManual ? String(opts.title ?? '') : '',
+        axes: {
+            left: {
+                min: normalizeNullableNumber(template.axes?.left?.min),
+                max: normalizeNullableNumber(template.axes?.left?.max),
+            },
+            right: {
+                min: normalizeNullableNumber(template.axes?.right?.min),
+                max: normalizeNullableNumber(template.axes?.right?.max),
+            },
+            right2: {
+                min: normalizeNullableNumber(template.axes?.right2?.min),
+                max: normalizeNullableNumber(template.axes?.right2?.max),
+            },
+        },
+        legend: opts.legend !== false,
+        xDensity: normalizeDensity(opts.x_density),
+        yDensity: normalizeDensity(opts.y_density),
+        showXTime: Boolean(opts.show_x_time),
+    });
+}
+
 function applyFavorite(template: ChartFavoriteTemplate) {
     expandedSeriesIds.value = new Set();
     const opts = template.options ?? {};
@@ -900,9 +984,12 @@ function handleUpdateFavorite() {
     openConfirmDialog({
         title: 'Atualizar gráfico favorito',
         message,
+        promptMode: true,
+        promptLabel: 'Nome do favorito',
+        promptDefault: current.name,
         confirmLabel: 'Atualizar favorito',
         cancelLabel: 'Cancelar',
-        onConfirm: async () => {
+        onConfirm: async (favName) => {
             isSavingFavorite.value = true;
 
             try {
@@ -918,7 +1005,7 @@ function handleUpdateFavorite() {
                         'X-CSRF-TOKEN': csrfToken(),
                     },
                     body: JSON.stringify(
-                        buildFavoritePayload(current.name, true),
+                        buildFavoritePayload(favName || current.name, true),
                     ),
                 });
 
@@ -942,6 +1029,75 @@ function handleUpdateFavorite() {
                 await fetchFavorites();
                 originBaseline.value = currentSettingsKey.value;
                 showToast('Favorito atualizado e nova versão registrada.');
+            } finally {
+                isSavingFavorite.value = false;
+            }
+        },
+    });
+}
+
+function handleRenameFavorite() {
+    const current = originFavorite.value;
+
+    if (
+        !current ||
+        series.value.length === 0 ||
+        warnings.value.hasInvalidAxisRange
+    ) {
+        return;
+    }
+
+    openConfirmDialog({
+        title: 'Renomear gráfico favorito',
+        message:
+            'Altere o nome deste favorito na biblioteca da empresa. A versão anterior será preservada no histórico.',
+        promptMode: true,
+        promptLabel: 'Nome do favorito',
+        promptDefault: current.name,
+        confirmLabel: 'Salvar nome',
+        cancelLabel: 'Cancelar',
+        onConfirm: async (favName) => {
+            if (!favName || favName === current.name) {
+                return;
+            }
+
+            isSavingFavorite.value = true;
+
+            try {
+                const routeDef = updateChartTemplateRoute({
+                    current_team: props.teamSlug,
+                    chart_template: current.id,
+                });
+                const response = await fetch(routeDef.url, {
+                    method: routeDef.method.toUpperCase(),
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken(),
+                    },
+                    body: JSON.stringify(buildFavoritePayload(favName, true)),
+                });
+
+                if (response.status === 409) {
+                    const body = await response.json().catch(() => null);
+                    showToast(
+                        body?.message ||
+                            'Conflito de versão: outro administrador atualizou este favorito.',
+                    );
+                    await fetchFavorites();
+
+                    return;
+                }
+
+                if (!response.ok) {
+                    showToast('Não foi possível renomear o favorito.');
+
+                    return;
+                }
+
+                await fetchFavorites();
+                originBaseline.value = currentSettingsKey.value;
+                showToast('Nome do favorito atualizado.');
             } finally {
                 isSavingFavorite.value = false;
             }
@@ -1212,6 +1368,7 @@ onBeforeUnmount(() => {
                     @edit-series="handleEditSeriesShortcut"
                     @save-favorite-new="handleSaveFavoriteNew"
                     @update-favorite="handleUpdateFavorite"
+                    @rename-favorite="handleRenameFavorite"
                     @go-axis-tab="inspectorTab = 'axis'"
                     @insert="handleInsertChart"
                 />

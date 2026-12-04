@@ -22,7 +22,7 @@ export const CHART_PALETTE = [
 ] as const;
 
 export const MAX_SERIES = 6;
-export const QUICK_PERIOD_DAYS = [1, 7, 10, 20, 30, 60] as const;
+export const QUICK_PERIOD_DAYS = [1, 7, 10, 15, 20, 30, 60] as const;
 
 export interface EditableSeries extends ReportChartSeriesConfig {
     system_name: string;
@@ -178,7 +178,6 @@ export function createDefaultSeries(
     index: number,
     existingColors: string[],
 ): EditableSeries {
-    const isLab = parameter.category === 'LAB';
     const paramMin = normalizeNullableNumber(parameter.alert_1_min);
     const paramMax = normalizeNullableNumber(parameter.alert_1_max);
     const hasLimits = paramMin !== null || paramMax !== null;
@@ -191,11 +190,11 @@ export function createDefaultSeries(
         unit: parameter.unit ?? null,
         tag: parameter.tag ?? null,
         decimals: parameter.decimals ?? 2,
-        chart_type: isLab ? 'points' : 'line',
+        chart_type: 'line',
         color: pickNextColor(existingColors, index),
         stroke_width: 2,
         axis_position: 'left',
-        smooth: !isLab,
+        smooth: true,
         min_val: null,
         max_val: null,
         parameter_min: paramMin,
