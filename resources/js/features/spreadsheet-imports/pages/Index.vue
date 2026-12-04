@@ -86,7 +86,6 @@ const props = defineProps<{
     currentTeam: Team;
     availableTeams?: Array<{ id: number; name: string; slug: string }>;
     selectedTeamId?: string;
-    defaultReferenceDate: string;
 }>();
 
 setLayoutProps({
@@ -146,7 +145,7 @@ function onTeamFilterChange(newTeamId: string) {
 
 // Upload Form State
 const selectedTemplateId = ref<number>(props.templates[0]?.id ?? 0);
-const referenceDate = ref<string>(props.defaultReferenceDate);
+const referenceDate = ref<string>('');
 const dateScope = ref<'single' | 'all'>('single');
 const selectedFile = ref<File | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -949,6 +948,10 @@ async function handleRevertBatch(batchId: number) {
                                 type="date"
                                 class="h-9 text-xs"
                             />
+                            <p class="text-[11px] text-muted-foreground">
+                                Deixe vazio para usar a data da própria planilha
+                                (a mais recente, se houver várias).
+                            </p>
                         </div>
 
                         <!-- Escopo de Datas para Séries / Tabelas -->
@@ -998,7 +1001,7 @@ async function handleRevertBatch(batchId: number) {
                             <p class="text-[11px] text-muted-foreground">
                                 {{
                                     dateScope === 'single'
-                                        ? 'Localiza apenas a coluna ou linha correspondente ao dia de referência selecionado.'
+                                        ? 'Localiza apenas a coluna ou linha do dia de referência (ou da data da planilha, se a data de referência estiver vazia).'
                                         : 'Varre toda a planilha importando as medições de todas as datas válidas encontradas.'
                                 }}
                             </p>

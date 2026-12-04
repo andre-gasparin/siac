@@ -19,7 +19,6 @@ use App\Models\Team;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -99,7 +98,6 @@ class SpreadsheetImportController extends Controller
             'currentTeam' => $current_team,
             'availableTeams' => $availableTeams,
             'selectedTeamId' => $filteredTeamId ? (string) $filteredTeamId : 'all',
-            'defaultReferenceDate' => Carbon::now()->format('Y-m-d'),
         ]);
     }
 

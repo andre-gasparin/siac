@@ -302,12 +302,14 @@ const selectedErrorItem = ref<ImportQueueItem | null>(null);
                     </DialogDescription>
                 </DialogHeader>
 
-                <div class="space-y-3 py-2 text-xs">
+                <div class="min-w-0 space-y-3 py-2 text-xs">
                     <div
                         class="rounded-md bg-destructive/10 p-3 text-destructive"
                     >
                         <p class="font-semibold">Mensagem de Erro:</p>
-                        <p class="mt-1 text-[11px] whitespace-pre-wrap">
+                        <p
+                            class="mt-1 text-[11px] break-words whitespace-pre-wrap"
+                        >
                             {{
                                 selectedErrorItem?.error_message ||
                                 'Erro desconhecido durante o processamento da planilha.'
@@ -323,7 +325,7 @@ const selectedErrorItem = ref<ImportQueueItem | null>(null);
                             Rastreamento técnico (Stack trace):
                         </p>
                         <pre
-                            class="max-h-40 overflow-y-auto rounded-md bg-muted p-2 font-sans text-[10px] text-foreground/80"
+                            class="max-h-40 overflow-y-auto rounded-md bg-muted p-2 font-sans text-[10px] break-all whitespace-pre-wrap text-foreground/80"
                             >{{ selectedErrorItem.error_trace }}</pre>
                     </div>
                 </div>

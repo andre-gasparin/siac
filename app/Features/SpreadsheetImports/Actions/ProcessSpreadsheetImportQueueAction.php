@@ -72,7 +72,12 @@ class ProcessSpreadsheetImportQueueAction
                 );
 
                 if (empty($preview['items'])) {
-                    throw new Exception('Nenhum dado ou medição válida foi encontrada para importar de acordo com o modelo de mapeamento.');
+                    $message = 'Nenhum dado ou medição válida foi encontrada para importar de acordo com o modelo de mapeamento.';
+                    if (! empty($preview['warnings'])) {
+                        $message .= "\n- ".implode("\n- ", $preview['warnings']);
+                    }
+
+                    throw new Exception($message);
                 }
 
                 // 2. Fallback user if enqueued by system

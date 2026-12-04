@@ -220,17 +220,10 @@ class ParseSpreadsheetPreviewAction
                 $fallbackFixedTime = $timeCell && $sheet->cellExists($timeCell) ? $this->parseTimeValue($this->getEvaluatedCellValue($sheet->getCell($timeCell))) : null;
                 $highestCol = $sheet->getHighestColumn();
                 $highestColIndex = Coordinate::columnIndexFromString($highestCol);
+                $columnDates = $this->resolveHorizontalColumnDates($sheet, $dateRow, $timeRow, $highestColIndex);
 
                 if ($isAllDates) {
-                    for ($col = 1; $col <= $highestColIndex; $col++) {
-                        $colLetter = Coordinate::stringFromColumnIndex($col);
-                        $cellVal = $this->getEvaluatedCellValue($sheet->getCell("{$colLetter}{$dateRow}"));
-                        $colDate = $this->parseDateValue($cellVal);
-
-                        if (! $colDate) {
-                            continue;
-                        }
-
+                    foreach ($columnDates as $colLetter => [$cellVal, $colDate]) {
                         $timeString = '00:00:00';
                         if ($timeRow && $sheet->cellExists("{$colLetter}{$timeRow}")) {
                             $rawTime = $this->getEvaluatedCellValue($sheet->getCell("{$colLetter}{$timeRow}"));
@@ -353,15 +346,21 @@ class ParseSpreadsheetPreviewAction
                         }
                     }
                 } else {
-                    $targetDate = $referenceDate ? Carbon::parse($referenceDate) : Carbon::today();
+                    $targetDate = $this->resolveTargetDate(
+                        $referenceDate,
+                        array_column($columnDates, 1),
+                        "na linha {$dateRow} da aba '{$currentSheetName}'",
+                        $warnings,
+                    );
+
+                    if (! $targetDate) {
+                        continue;
+                    }
+
                     $matchedCols = [];
 
-                    for ($col = 1; $col <= $highestColIndex; $col++) {
-                        $colLetter = Coordinate::stringFromColumnIndex($col);
-                        $cellVal = $this->getEvaluatedCellValue($sheet->getCell("{$colLetter}{$dateRow}"));
-                        $parsedColDate = $this->parseDateValue($cellVal);
-
-                        if ($parsedColDate && $parsedColDate->isSameDay($targetDate)) {
+                    foreach ($columnDates as $colLetter => [$cellVal, $parsedColDate]) {
+                        if ($parsedColDate->isSameDay($targetDate)) {
                             $matchedCols[] = [$colLetter, $cellVal, $parsedColDate];
                         }
                     }
@@ -662,17 +661,32 @@ class ParseSpreadsheetPreviewAction
                         }
                     }
                 } else {
-                    $targetDate = $referenceDate ? Carbon::parse($referenceDate) : Carbon::today();
-                    $matchedRows = [];
+                    $rowDates = [];
 
                     for ($row = 1; $row <= $highestRow; $row++) {
                         $cellVal = $this->getEvaluatedCellValue($sheet->getCell("{$dateCol}{$row}"));
                         $parsedRowDate = $this->parseDateValue($cellVal);
 
-                        if ($parsedRowDate && $parsedRowDate->isSameDay($targetDate)) {
-                            $matchedRows[] = [$row, $cellVal, $parsedRowDate];
+                        if ($parsedRowDate) {
+                            $rowDates[] = [$row, $cellVal, $parsedRowDate];
                         }
                     }
+
+                    $targetDate = $this->resolveTargetDate(
+                        $referenceDate,
+                        array_column($rowDates, 2),
+                        "na coluna {$dateCol} da aba '{$currentSheetName}'",
+                        $warnings,
+                    );
+
+                    if (! $targetDate) {
+                        continue;
+                    }
+
+                    $matchedRows = array_values(array_filter(
+                        $rowDates,
+                        fn (array $rowDate): bool => $rowDate[2]->isSameDay($targetDate),
+                    ));
 
                     if (empty($matchedRows)) {
                         $warnings[] = "Data {$targetDate->format('d/m/Y')} não foi encontrada na coluna {$dateCol} da aba '{$currentSheetName}'.";
@@ -893,6 +907,101 @@ class ParseSpreadsheetPreviewAction
         return $this->combineDateAndTime($date, $timeString);
     }
 
+    /**
+     * Resolve which date a single-date series import should target.
+     *
+     * An explicit reference date always wins. Without one, the date found in the
+     * sheet is used; when the sheet holds several dates, the most recent one is
+     * used and a warning is recorded.
+     *
+     * @param  array<int, Carbon>  $sheetDates
+     * @param  array<int, string>  $warnings
+     */
+    protected function resolveTargetDate(?string $referenceDate, array $sheetDates, string $location, array &$warnings): ?Carbon
+    {
+        if (! empty($referenceDate)) {
+            return Carbon::parse($referenceDate)->startOfDay();
+        }
+
+        $distinctDates = collect($sheetDates)
+            ->unique(fn (Carbon $date): string => $date->format('Y-m-d'))
+            ->sortBy(fn (Carbon $date): string => $date->format('Y-m-d'))
+            ->values();
+
+        if ($distinctDates->isEmpty()) {
+            $warnings[] = "Nenhuma data foi encontrada {$location}. Informe a data de referência.";
+
+            return null;
+        }
+
+        $latestDate = $distinctDates->last()->copy()->startOfDay();
+
+        if ($distinctDates->count() > 1) {
+            $warnings[] = "Data de referência não informada: {$distinctDates->count()} datas encontradas {$location}; usando a mais recente ({$latestDate->format('d/m/Y')}).";
+        }
+
+        return $latestDate;
+    }
+
+    /**
+     * Resolve the date of each column in a horizontal series.
+     *
+     * Columns with their own date in the date row use it. When a time row is
+     * configured, columns that have a valid time but no date of their own (e.g.
+     * a single, possibly merged, "Data:" header above several hour columns)
+     * inherit the nearest date to their left, or to their right when none exists
+     * on the left. Inherited columns get a null raw date value.
+     *
+     * @return array<string, array{0: mixed, 1: Carbon}>
+     */
+    protected function resolveHorizontalColumnDates(Worksheet $sheet, int $dateRow, ?int $timeRow, int $highestColIndex): array
+    {
+        /** @var array<int, array{0: mixed, 1: Carbon|null}> $columns */
+        $columns = [];
+
+        for ($col = 1; $col <= $highestColIndex; $col++) {
+            $colLetter = Coordinate::stringFromColumnIndex($col);
+            $cellVal = $this->getEvaluatedCellValue($sheet->getCell("{$colLetter}{$dateRow}"));
+            $columns[$col] = [$cellVal, $this->parseDateValue($cellVal)];
+        }
+
+        $resolved = [];
+
+        for ($col = 1; $col <= $highestColIndex; $col++) {
+            [$cellVal, $colDate] = $columns[$col];
+            $colLetter = Coordinate::stringFromColumnIndex($col);
+
+            if ($colDate) {
+                $resolved[$colLetter] = [$cellVal, $colDate];
+
+                continue;
+            }
+
+            if (! $timeRow || ! $sheet->cellExists("{$colLetter}{$timeRow}")) {
+                continue;
+            }
+
+            $rawTime = $this->getEvaluatedCellValue($sheet->getCell("{$colLetter}{$timeRow}"));
+            if (($this->parseTimeValue($rawTime) ?? $this->extractTimeFromDateValue($rawTime)) === null) {
+                continue;
+            }
+
+            $inheritedDate = null;
+            for ($left = $col - 1; $left >= 1 && ! $inheritedDate; $left--) {
+                $inheritedDate = $columns[$left][1];
+            }
+            for ($right = $col + 1; $right <= $highestColIndex && ! $inheritedDate; $right++) {
+                $inheritedDate = $columns[$right][1];
+            }
+
+            if ($inheritedDate) {
+                $resolved[$colLetter] = [null, $inheritedDate->copy()];
+            }
+        }
+
+        return $resolved;
+    }
+
     protected function parseDateValue(mixed $value): ?Carbon
     {
         if ($value === null || $value === '') {
@@ -1099,13 +1208,65 @@ class ParseSpreadsheetPreviewAction
         return null;
     }
 
-    protected function getEvaluatedCellValue(Cell $cell): mixed
+    /**
+     * Evaluate a cell, treating a plain reference to an empty cell as empty.
+     *
+     * Excel evaluates "=Sheet!A1" to 0 when A1 is blank (often shown as "-"),
+     * which would otherwise be imported as a real zero measurement.
+     */
+    protected function getEvaluatedCellValue(Cell $cell, int $depth = 0): mixed
     {
+        $referencedCell = $this->resolveDirectReference($cell);
+
+        if ($referencedCell !== false && $depth < 10) {
+            if ($referencedCell === null) {
+                return null;
+            }
+
+            $referencedValue = $this->getEvaluatedCellValue($referencedCell, $depth + 1);
+            if ($referencedValue === null || $referencedValue === '') {
+                return null;
+            }
+        }
+
         try {
             return $cell->getCalculatedValue();
         } catch (\Throwable) {
             return $cell->getValue();
         }
+    }
+
+    /**
+     * Resolve the target of a formula that is only a single cell reference
+     * (e.g. "=A1", "=Aba!$N$20", "='Planilha X'!N20").
+     *
+     * Returns false when the cell is not such a formula, null when the
+     * referenced cell does not exist, or the referenced cell.
+     */
+    protected function resolveDirectReference(Cell $cell): Cell|false|null
+    {
+        if (! $cell->isFormula()) {
+            return false;
+        }
+
+        $pattern = "/^=\s*(?:(?:'((?:[^']|'')+)'|([^\s'!:()=+\-*\/&^,;<>\"]+))!)?\\$?([A-Za-z]{1,3})\\$?(\d+)\s*$/u";
+        if (! preg_match($pattern, (string) $cell->getValue(), $matches)) {
+            return false;
+        }
+
+        $worksheet = $cell->getWorksheet();
+        $sheetName = $matches[1] !== '' ? str_replace("''", "'", $matches[1]) : $matches[2];
+
+        if ($sheetName !== '') {
+            $worksheet = $worksheet->getParentOrThrow()->getSheetByName($sheetName);
+            if (! $worksheet) {
+                return false;
+            }
+        }
+
+        $coordinate = strtoupper($matches[3]).$matches[4];
+
+        return $worksheet->cellExists($coordinate) ? $worksheet->getCell($coordinate) : null;
     }
 
     /**

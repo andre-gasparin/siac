@@ -316,6 +316,48 @@ test('process queue command imports items and saves parameter values', function 
     ]);
 });
 
+test('process queue includes parser warnings in the error message when nothing is extracted', function () {
+    $filePath = 'spreadsheet_inbox/test_warning.xlsx';
+    Storage::disk('local')->put($filePath, createDummyExcelContent());
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Template Aba Inexistente',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'index',
+                    'sheet_identifier_value' => 5,
+                    'sheet_name' => 'Inexistente',
+                    'date_mode' => 'cell_reference',
+                    'mappings' => [],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $queueItem = SpreadsheetImportQueue::create([
+        'team_id' => $this->team->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $template->id,
+        'source_type' => 'manual_upload',
+        'file_name' => 'test_warning.xlsx',
+        'file_path' => $filePath,
+        'reference_date' => '2026-08-31',
+        'status' => 'pending',
+    ]);
+
+    $result = app(ProcessSpreadsheetImportQueueAction::class)->execute();
+
+    expect($result['failed_count'])->toBe(1);
+    expect($queueItem->fresh()->status)->toBe('failed');
+    expect($queueItem->fresh()->error_message)
+        ->toContain('Nenhum dado ou medição válida')
+        ->toContain("Aba 'Inexistente' não encontrada");
+});
+
 test('can enqueue manual spreadsheet upload and process it via queue', function () {
     $file = UploadedFile::fake()->createWithContent('manual_test.xlsx', createDummyExcelContent());
 

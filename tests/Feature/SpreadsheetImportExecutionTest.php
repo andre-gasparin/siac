@@ -437,6 +437,216 @@ test('can preview horizontal series import scanning all dates', function () {
     expect($dates)->toBe(['2026-09-08', '2026-09-09', '2026-09-10']);
 });
 
+function createHeaderDateTestExcelFile(): UploadedFile
+{
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('MASCARA');
+
+    $sheet->setCellValue('E1', 'Data:');
+    $sheet->setCellValue('F1', '02/12/2026');
+    $sheet->mergeCells('F1:J1');
+
+    $sheet->setCellValue('A3', 'Sistemas');
+    $sheet->setCellValue('E3', 0);
+    $sheet->setCellValue('F3', 4 / 24);
+    $sheet->setCellValue('G3', 2 + 8 / 24);
+    $sheet->setCellValue('H3', 12 / 24);
+
+    $sheet->setCellValue('B6', 'pH');
+    $sheet->setCellValue('E6', 7.1);
+    $sheet->setCellValue('F6', 7.2);
+    $sheet->setCellValue('G6', 7.3);
+    $sheet->setCellValue('H6', 7.4);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_header_date_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+
+    return new UploadedFile($tempFile, 'header_date.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+}
+
+function createHeaderDateTemplate(object $test): SpreadsheetTemplate
+{
+    return SpreadsheetTemplate::create([
+        'team_id' => $test->team->id,
+        'name' => 'Modelo Cabeçalho de Data',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'MASCARA',
+                    'sheet_name' => 'MASCARA',
+                    'date_mode' => 'horizontal_series',
+                    'date_row' => 1,
+                    'time_row' => 3,
+                    'mappings' => [
+                        [
+                            'cell' => 'A6',
+                            'row_or_col' => 6,
+                            'monitored_system_id' => $test->system->id,
+                            'parameter_id' => $test->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+}
+
+test('horizontal series applies a single header date to every hour column of the time row', function () {
+    $file = createHeaderDateTestExcelFile();
+    $template = createHeaderDateTemplate($this);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'reference_date' => '2026-12-02',
+            'date_scope' => 'single',
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+
+    $items = collect($response->json('preview.items'));
+    expect($items->pluck('final_value', 'measured_at')->all())->toEqual([
+        '2026-12-02 00:00:00' => 7.1,
+        '2026-12-02 04:00:00' => 7.2,
+        '2026-12-02 08:00:00' => 7.3,
+        '2026-12-02 12:00:00' => 7.4,
+    ]);
+});
+
+test('formulas referencing empty cells are treated as empty instead of zero', function () {
+    $spreadsheet = new Spreadsheet;
+    $mask = $spreadsheet->getActiveSheet();
+    $mask->setTitle('Mascara');
+    $source = $spreadsheet->createSheet();
+    $source->setTitle('Copia e Cola');
+
+    $source->setCellValue('A2', 0);
+    $source->setCellValue('A3', 5.5);
+
+    $mask->setCellValue('B1', '02/12/2026');
+    $mask->setCellValue('B2', "='Copia e Cola'!A1");
+    $mask->setCellValue('B3', "='Copia e Cola'!\$A\$2");
+    $mask->setCellValue('B4', "='Copia e Cola'!A3");
+    $mask->setCellValue('B5', '=B2');
+    $mask->setCellValue('B6', "='Copia e Cola'!A3*2");
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_empty_ref_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'empty_ref.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Referência Vazia',
+        'config' => [
+            'version' => 1,
+            'ignore_empty_cells' => true,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Mascara',
+                    'sheet_name' => 'Mascara',
+                    'date_mode' => 'cell_reference',
+                    'date_cell' => 'B1',
+                    'mappings' => collect(['B2', 'B3', 'B4', 'B5', 'B6'])->map(fn (string $cell) => [
+                        'cell' => $cell,
+                        'monitored_system_id' => $this->system->id,
+                        'parameter_id' => $this->paramPh->id,
+                        'multiplier' => 1.0,
+                    ])->all(),
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+
+    $items = collect($response->json('preview.items'))->keyBy('cell');
+    expect($items['B2']['status'])->toBe('empty_or_invalid');
+    expect($items['B2']['raw_value'])->toBeNull();
+    expect($items['B3']['final_value'])->toEqual(0);
+    expect($items['B4']['final_value'])->toEqual(5.5);
+    expect($items['B5']['status'])->toBe('empty_or_invalid');
+    expect($items['B6']['final_value'])->toEqual(11);
+});
+
+test('horizontal series without reference date uses the single date found in the sheet', function () {
+    $file = createHeaderDateTestExcelFile();
+    $template = createHeaderDateTemplate($this);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'date_scope' => 'single',
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+    expect($response->json('preview.warnings'))->toBe([]);
+    expect(collect($response->json('preview.items'))->pluck('measured_at')->all())->toBe([
+        '2026-12-02 00:00:00',
+        '2026-12-02 04:00:00',
+        '2026-12-02 08:00:00',
+        '2026-12-02 12:00:00',
+    ]);
+});
+
+test('horizontal series without reference date uses the most recent date and warns when several exist', function () {
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Horizontal Sem Data',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'PlanilhaHorizontal',
+                    'sheet_name' => 'PlanilhaHorizontal',
+                    'date_mode' => 'horizontal_series',
+                    'date_row' => 2,
+                    'mappings' => [
+                        [
+                            'cell' => 'B3',
+                            'row_or_col' => 3,
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'date_scope' => 'single',
+            'file' => createHorizontalTestExcelFile(),
+        ]);
+
+    $response->assertOk();
+
+    $items = $response->json('preview.items');
+    expect($items)->toHaveCount(1);
+    expect($items[0]['measured_at'])->toBe('2026-09-10 00:00:00');
+    expect($items[0]['final_value'])->toEqual(7.80);
+    expect($response->json('preview.warnings.0'))->toContain('usando a mais recente (10/09/2026)');
+});
+
 test('sample preview automatically detects horizontal series orientation and date row', function () {
     $file = createHorizontalTestExcelFile();
 
