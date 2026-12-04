@@ -12,6 +12,11 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('unidades/{team}/logo', TeamLogoController::class)->name('teams.logo');
 
+Route::get('convites/{invitation}', [TeamInvitationController::class, 'show'])
+    ->name('invitations.show');
+Route::post('convites/{invitation}', [TeamInvitationController::class, 'complete'])
+    ->name('invitations.complete');
+
 Route::middleware(['auth'])->group(function (): void {
     Route::get('invitations/{invitation}/accept', [TeamInvitationController::class, 'accept'])
         ->name('invitations.accept');

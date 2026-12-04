@@ -5,7 +5,7 @@ import type { TeamInvitationContext } from '@/shared/types';
 
 type Props = {
     invitation: TeamInvitationContext;
-    action: 'Entre' | 'Cadastre-se';
+    action: 'Entre';
 };
 
 defineProps<Props>();

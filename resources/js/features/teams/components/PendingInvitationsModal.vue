@@ -45,9 +45,10 @@ const declineInvitation = (invitation: DashboardInvitation) => {
     <Dialog v-model:open="open">
         <DialogContent data-test="pending-invitations-modal">
             <DialogHeader>
-                <DialogTitle>Pending team invitations</DialogTitle>
+                <DialogTitle>Convites de unidade pendentes</DialogTitle>
                 <DialogDescription>
-                    Accept or decline the teams you have been invited to join.
+                    Aceite ou recuse os convites para participar das unidades
+                    abaixo.
                 </DialogDescription>
             </DialogHeader>
 
@@ -61,8 +62,8 @@ const declineInvitation = (invitation: DashboardInvitation) => {
                     <div class="space-y-1">
                         <p class="font-medium">{{ invitation.team.name }}</p>
                         <p class="text-sm text-muted-foreground">
-                            {{ invitation.inviterName }} invited you to join
-                            this team.
+                            {{ invitation.inviterName }} convidou você para
+                            participar desta unidade.
                         </p>
                     </div>
 
@@ -73,7 +74,7 @@ const declineInvitation = (invitation: DashboardInvitation) => {
                             :disabled="processingCode === invitation.code"
                             @click="declineInvitation(invitation)"
                         >
-                            Decline
+                            Recusar
                         </Button>
 
                         <Button
@@ -81,7 +82,7 @@ const declineInvitation = (invitation: DashboardInvitation) => {
                             :disabled="processingCode === invitation.code"
                             @click="acceptInvitation(invitation)"
                         >
-                            Accept
+                            Aceitar
                         </Button>
                     </div>
                 </div>

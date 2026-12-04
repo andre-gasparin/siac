@@ -12,7 +12,6 @@ import {
 } from '@lucide/vue';
 import { computed } from 'vue';
 import { dashboard, login } from '@/routes';
-import { register } from '@/routes';
 
 const page = usePage();
 const dashboardUrl = computed(() =>
@@ -76,13 +75,6 @@ const previewRows = [
                             <LogIn class="size-4" />
                             Entrar
                         </Link>
-                        <Link
-                            :href="register()"
-                            class="hidden h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:inline-flex"
-                        >
-                            Criar conta
-                            <ArrowRight class="size-4" />
-                        </Link>
                     </template>
                 </nav>
             </header>
@@ -119,14 +111,6 @@ const previewRows = [
                         >
                             <LockKeyhole class="size-4" />
                             Acessar painel
-                        </Link>
-                        <Link
-                            v-if="!$page.props.auth.user"
-                            :href="register()"
-                            class="inline-flex h-11 items-center gap-2 rounded-md border border-slate-200 bg-white px-5 text-sm font-medium text-slate-700 shadow-sm transition hover:border-primary/40 hover:text-primary dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
-                        >
-                            Solicitar acesso
-                            <ArrowRight class="size-4" />
                         </Link>
                     </div>
                 </div>

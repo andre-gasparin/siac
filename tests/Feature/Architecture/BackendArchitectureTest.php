@@ -18,7 +18,6 @@ test('backend behavior follows the feature boundaries', function () {
     ];
 
     $allowedLegacyFiles = [
-        'app/Actions/Fortify/CreateNewUser.php',
         'app/Actions/Fortify/ResetUserPassword.php',
         'app/Concerns/PasswordValidationRules.php',
         'app/Concerns/ProfileValidationRules.php',

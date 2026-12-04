@@ -3,6 +3,7 @@
 namespace App\Features\Teams\Notifications;
 
 use App\Models\TeamInvitation as TeamInvitationModel;
+use App\Models\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -35,20 +36,30 @@ class TeamInvitation extends Notification implements ShouldQueue
      */
     public function toMail(object $notifiable): MailMessage
     {
+        $this->invitation->loadMissing(['team:id,name', 'inviter:id,name']);
+
         $team = $this->invitation->team;
         $inviter = $this->invitation->inviter;
+        $appName = (string) config('app.name', 'sIAc3');
+        $subject = "Convite para participar de {$team->name} - {$appName}";
+        $hasExistingAccount = User::query()
+            ->where('email', $this->invitation->email)
+            ->exists();
 
         return (new MailMessage)
-            ->subject(__("You've been invited to join :teamName", ['teamName' => $team->name]))
-            ->line(__(':inviterName has invited you to join the :teamName team.', [
-                'inviterName' => $inviter->name,
+            ->subject($subject)
+            ->view('emails.teams.invitation', [
+                'subjectLine' => $subject,
+                'appName' => $appName,
                 'teamName' => $team->name,
-            ]))
-            ->line(__('Log in and visit your dashboard to accept or decline this invitation.'))
-            ->action(
-                __('Log in'),
-                route('login', ['invitation' => $this->invitation->code]),
-            );
+                'inviterName' => $inviter->name,
+                'roleLabel' => $this->invitation->role->label(),
+                'invitedEmail' => $this->invitation->email,
+                'expiresAt' => $this->invitation->expires_at?->timezone(config('app.timezone'))->format('d/m/Y H:i'),
+                'hasExistingAccount' => $hasExistingAccount,
+                'actionLabel' => $hasExistingAccount ? 'Aceitar convite e entrar' : 'Definir senha e acessar',
+                'actionUrl' => route('invitations.show', ['invitation' => $this->invitation->code]),
+            ]);
     }
 
     /**

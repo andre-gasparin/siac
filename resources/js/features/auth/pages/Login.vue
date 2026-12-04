@@ -2,7 +2,6 @@
 import { Form, Head } from '@inertiajs/vue3';
 import PasskeyVerify from '@/features/auth/components/PasskeyVerify.vue';
 import TeamInvitationAlert from '@/features/auth/components/TeamInvitationAlert.vue';
-import { register } from '@/routes';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
 import InputError from '@/shared/components/InputError.vue';
@@ -109,23 +108,6 @@ defineProps<{
                 <Spinner v-if="processing" />
                 Entrar
             </Button>
-        </div>
-
-        <div class="text-center text-sm text-muted-foreground">
-            Não tem uma conta?
-            <TextLink
-                :href="
-                    register({
-                        query: {
-                            invitation: teamInvitation?.code,
-                        },
-                    })
-                "
-                :tabindex="5"
-                data-test="register-link"
-            >
-                Cadastre-se
-            </TextLink>
         </div>
     </Form>
 </template>
