@@ -752,3 +752,60 @@ test('report chart saves and preserves per-axis min and max configuration', func
         ->assertJsonPath('item.document.content.0.attrs.axes.right.min', 0.1)
         ->assertJsonPath('item.document.content.0.attrs.axes.right.max', 3.5);
 });
+
+test('saving an empty consideration does not enable the system while saving only an image or chart does', function () {
+    $emptyDoc = [
+        'type' => 'doc',
+        'content' => [['type' => 'paragraph']],
+    ];
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.editor.update', $this->team), [
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+            'document' => $emptyDoc,
+            'html' => '<p></p>',
+            'hide_data' => false,
+            'is_stopped' => false,
+        ])
+        ->assertOk()
+        ->assertJsonPath('item.show_data_results', false);
+
+    $report = Report::query()->firstOrFail();
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Preview')
+            ->has('systems', 0));
+
+    $imageDoc = [
+        'type' => 'doc',
+        'content' => [[
+            'type' => 'image',
+            'attrs' => ['src' => 'data:image/png;base64,AAAA'],
+        ]],
+    ];
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.editor.update', $this->team), [
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+            'document' => $imageDoc,
+            'html' => '<p><img src="data:image/png;base64,AAAA" alt="Anexo"></p>',
+            'hide_data' => false,
+            'is_stopped' => false,
+            'force' => true,
+        ])
+        ->assertOk()
+        ->assertJsonPath('item.show_data_results', true);
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Preview')
+            ->has('systems', 1)
+            ->where('systems.0.id', $this->system->id));
+});

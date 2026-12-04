@@ -112,7 +112,7 @@ class ReportEditorService
                     'monitored_system_id' => $system->id,
                     'date_reference' => Carbon::parse($data['date_reference'])->startOfDay(),
                     'sort_order' => $system->sort_order,
-                    'show_data_results' => trim(strip_tags($html)) !== ''
+                    'show_data_results' => $this->reports->hasMeaningfulHtml($html)
                         ? true
                         : (bool) ($data['show_data_results'] ?? ($item instanceof ReportItem ? $item->show_data_results : false)),
                     'hide_data' => (bool) $data['hide_data'],

@@ -140,10 +140,7 @@ watch(
         if (lateral) {
             isBlockOpen.value = true;
 
-            if (!isSaved.value && !props.system.item?.show_data_results) {
-                emit('toggleSystem', props.system, true);
-                isEditing.value = true;
-            } else if (!isSaved.value) {
+            if (!isSaved.value) {
                 isEditing.value = true;
             }
         }
@@ -170,10 +167,6 @@ watch(
             return;
         }
 
-        if (!props.system.item?.show_data_results) {
-            emit('toggleSystem', props.system, true);
-        }
-
         isBlockOpen.value = true;
 
         if (!isEditing.value) {
@@ -197,10 +190,6 @@ watch(
     () => {
         if (!props.focusSignal) {
             return;
-        }
-
-        if (!props.system.item?.show_data_results) {
-            emit('toggleSystem', props.system, true);
         }
 
         isBlockOpen.value = true;
@@ -331,10 +320,6 @@ function handleHeaderClick(): void {
         isEditing.value = false;
         isGroupPickerOpen.value = false;
     } else {
-        if (!props.system.item?.show_data_results) {
-            emit('toggleSystem', props.system, true);
-        }
-
         isEditing.value = !isSaved.value;
         isBlockOpen.value = true;
     }
@@ -350,10 +335,6 @@ function handleHeaderKeydown(event: KeyboardEvent): void {
 }
 
 function startEditing(): void {
-    if (!props.system.item?.show_data_results) {
-        emit('toggleSystem', props.system, true);
-    }
-
     isBlockOpen.value = true;
     isEditing.value = true;
 }
@@ -610,8 +591,8 @@ function handleUngroupMember(member: SystemSection): void {
                                 :class="isTogglingHideData ? 'opacity-80' : ''"
                                 :title="
                                     isTableVisibleInFinalReport
-                                        ? 'Ativo: tabela visível no relatório final do usuário. Desative para ocultar apenas no relatório do usuário.'
-                                        : 'Desativado: tabela oculta no relatório final do usuário (continua visível nesta tela).'
+                                        ? 'Ativo: a tabela inicia aberta no relatório final. Desative para iniciá-la recolhida (o usuário ainda poderá expandir).'
+                                        : 'Desativado: a tabela inicia recolhida no relatório final (o usuário ainda poderá expandir).'
                                 "
                                 @click.stop
                             >
@@ -694,11 +675,11 @@ function handleUngroupMember(member: SystemSection): void {
                             v-if="!isEditing"
                             type="button"
                             data-test="edit-system-comment"
-                            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-foreground shadow-2xs transition hover:bg-accent"
+                            class="inline-flex items-center gap-1.5 rounded-lg border border-[#ca8a04] bg-[#facc15] px-2.5 py-1 text-[11px] font-semibold text-[#1c1917] shadow-xs transition hover:bg-[#eab308] dark:border-[#eab308] dark:hover:bg-[#fde047]"
                             title="Editar considerações deste sistema"
                             @click.stop="startEditing"
                         >
-                            <Pencil class="size-3.5 text-muted-foreground" />
+                            <Pencil class="size-3.5 text-[#1c1917]" />
                             <span>Editar</span>
                         </button>
                     </div>

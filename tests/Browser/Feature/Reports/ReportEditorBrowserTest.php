@@ -162,7 +162,8 @@ test('report show page supports card header status borders, sidebar dots, report
         ->assertSee('Flutuar')
         ->assertNotPresent('[data-test="floating-editor-header"]');
 
-    expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-amber-500');
+    expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-amber-500')
+        ->and(ReportItem::query()->where('report_id', $report->id)->where('show_data_results', true)->exists())->toBeFalse();
 
     $page->click('[data-test="systems-popover-trigger"]')
         ->assertPresent('[data-test="systems-popover"]')
@@ -204,7 +205,8 @@ test('report show page supports card header status borders, sidebar dots, report
         ->assertSee('Texto rosa')
         ->assertPresent('[data-test="system-block-actions"]');
 
-    expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-emerald-500');
+    expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-emerald-500')
+        ->and(ReportItem::query()->where('report_id', $report->id)->where('show_data_results', true)->exists())->toBeTrue();
 
     $page->click('[data-test="systems-popover-trigger"]')
         ->assertPresent('[data-test="systems-popover"]')

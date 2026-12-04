@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { Head, setLayoutProps } from '@inertiajs/vue3';
 import ClientReportContent from '@/features/reports/components/ClientReportContent.vue';
-import { store as storeUserComment } from '@/routes/reports/user/comments';
+import {
+    store as storeUserComment,
+    update as updateUserComment,
+} from '@/routes/reports/user/comments';
 import { notify as notifyUserInteractions } from '@/routes/reports/user/interactions';
 import { chart as userChart } from '@/routes/reports/user/systems';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
@@ -14,7 +17,13 @@ interface ReportComment {
     is_consucal: boolean;
     is_own?: boolean;
     created_at: string;
+    updated_at?: string | null;
     notified_at?: string | null;
+    history?: Array<{
+        id: number;
+        body: string;
+        created_at: string | null;
+    }>;
 }
 
 interface ReportItem {
@@ -100,6 +109,14 @@ function getCommentSubmitUrl(): string {
     });
 }
 
+function getCommentUpdateUrl(commentId: number): string {
+    return updateUserComment.url({
+        current_team: props.currentTeam.slug,
+        report: props.report.id,
+        comment: commentId,
+    });
+}
+
 function getChartUrl(
     systemId: number,
     parameterId: number,
@@ -128,6 +145,7 @@ function getChartUrl(
         :current-team="currentTeam"
         :is-preview="false"
         :comment-submit-url-generator="getCommentSubmitUrl"
+        :comment-update-url-generator="getCommentUpdateUrl"
         :notify-interactions-url="
             notifyUserInteractions.url({
                 current_team: currentTeam.slug,

@@ -274,9 +274,10 @@
     --report-admin-border: #d7cfc2;
     --report-admin-ink: #5d5141;
     --report-admin-accent: #8b7556;
-    --report-admin-btn: #715637;
-    --report-admin-btn-hover: #5b4329;
-    --report-admin-btn-ink: #ffffff;
+    --report-admin-btn: #facc15;
+    --report-admin-btn-hover: #eab308;
+    --report-admin-btn-ink: #1c1917;
+    --report-admin-btn-border: #ca8a04;
     --report-group-bg: #e9ecef;
     --report-group-border: #cbd1d7;
     --report-group-ink: #4d5862;
@@ -320,9 +321,10 @@
     --report-admin-border: #51483e;
     --report-admin-ink: #e0d3be;
     --report-admin-accent: #bda27c;
-    --report-admin-btn: #b69a71;
-    --report-admin-btn-hover: #ccb08a;
-    --report-admin-btn-ink: #241c13;
+    --report-admin-btn: #facc15;
+    --report-admin-btn-hover: #fde047;
+    --report-admin-btn-ink: #1c1917;
+    --report-admin-btn-border: #eab308;
     --report-group-bg: #32363b;
     --report-group-border: #4a5158;
     --report-group-ink: #c8cdd3;

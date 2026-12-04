@@ -16,17 +16,27 @@ import {
     MonitorCheck,
     Plus,
     Search,
+    Trash2,
 } from '@lucide/vue';
 import { computed, reactive, ref, watch } from 'vue';
 import CreateReportDialog from '@/features/reports/components/CreateReportDialog.vue';
 import { index as tableIndex } from '@/routes/data-table';
-import { index, show } from '@/routes/reports';
+import { destroy, index, show } from '@/routes/reports';
 import { index as teamsIndex } from '@/routes/teams';
 import { Button } from '@/shared/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/shared/components/ui/dialog';
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/shared/components/ui/dropdown-menu';
 import { Input } from '@/shared/components/ui/input';
@@ -73,6 +83,43 @@ type Props = {
 
 const props = defineProps<Props>();
 const createReportOpen = ref(false);
+const reportPendingDelete = ref<ReportSummary | null>(null);
+const isDeletingReport = ref(false);
+
+const deleteDialogOpen = computed({
+    get: () => reportPendingDelete.value !== null,
+    set: (open: boolean) => {
+        if (!open && !isDeletingReport.value) {
+            reportPendingDelete.value = null;
+        }
+    },
+});
+
+const confirmDeleteReport = () => {
+    if (!reportPendingDelete.value || isDeletingReport.value) {
+        return;
+    }
+
+    isDeletingReport.value = true;
+    const target = reportPendingDelete.value;
+
+    router.delete(
+        destroy.url({
+            current_team: props.currentTeam.slug,
+            report: target.id,
+        }),
+        {
+            preserveScroll: true,
+            reset: ['reports'],
+            onSuccess: () => {
+                reportPendingDelete.value = null;
+            },
+            onFinish: () => {
+                isDeletingReport.value = false;
+            },
+        },
+    );
+};
 
 const filterForm = reactive<ReportFilters>({ ...props.filters });
 let searchTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -171,6 +218,52 @@ setLayoutProps({
             v-model:open="createReportOpen"
             :team-slug="currentTeam.slug"
         />
+
+        <Dialog v-model:open="deleteDialogOpen">
+            <DialogContent
+                class="sm:max-w-md"
+                data-test="delete-report-confirm-dialog"
+            >
+                <DialogHeader>
+                    <DialogTitle>Excluir relatório</DialogTitle>
+                    <DialogDescription>
+                        Tem certeza que deseja excluir o relatório
+                        <strong class="text-foreground">{{
+                            reportPendingDelete?.title
+                        }}</strong>
+                        ({{
+                            formatDate(
+                                reportPendingDelete?.date_reference ?? null,
+                            )
+                        }})? Ele deixará de aparecer na listagem e nos links de
+                        acesso.
+                    </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter class="gap-2 sm:justify-end">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="isDeletingReport"
+                        @click="deleteDialogOpen = false"
+                    >
+                        Cancelar
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        data-test="confirm-delete-report-btn"
+                        :disabled="isDeletingReport"
+                        @click="confirmDeleteReport"
+                    >
+                        <Trash2 class="size-4" />
+                        <span>{{
+                            isDeletingReport ? 'Excluindo...' : 'Excluir'
+                        }}</span>
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
 
         <main class="flex flex-1 flex-col bg-background text-foreground">
             <section class="flex flex-col gap-4 px-4 py-3 md:px-6">
@@ -353,6 +446,17 @@ setLayoutProps({
                                                 <Eye class="size-4" />
                                                 Visualizar
                                             </Link>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            data-test="delete-report-menu-item"
+                                            class="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                            @select="
+                                                reportPendingDelete = report
+                                            "
+                                        >
+                                            <Trash2 class="size-4" />
+                                            Excluir
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
                                 </DropdownMenu>

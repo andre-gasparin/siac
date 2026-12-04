@@ -12,7 +12,8 @@ export function hasSavedReportComment(
         item?.show_data_results &&
         item?.comment &&
         (item.comment.replace(/<[^>]+>/g, '').trim().length > 0 ||
-            item.comment.includes('data-report-chart')),
+            item.comment.includes('data-report-chart') ||
+            item.comment.includes('<img')),
     );
 }
 
@@ -20,10 +21,6 @@ export function resolveReportSystemStatus(
     item: ReportSystemStatusItem | null | undefined,
     isEditing: boolean,
 ): ReportSystemStatus {
-    if (!item?.show_data_results) {
-        return 'disabled';
-    }
-
     if (isEditing) {
         return 'editing';
     }

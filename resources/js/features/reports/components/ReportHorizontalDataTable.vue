@@ -132,9 +132,9 @@ function copyTag(parameter: ReportTableParameter): void {
     }, 1500);
 }
 
-function getAverageFormatted(parameter: ReportTableParameter): string {
+function getAverageNumeric(parameter: ReportTableParameter): number | null {
     if (props.averages && props.averages[parameter.id]) {
-        return props.averages[parameter.id].formatted;
+        return props.averages[parameter.id].numeric;
     }
 
     const validValues = props.rows
@@ -145,12 +145,30 @@ function getAverageFormatted(parameter: ReportTableParameter): string {
         );
 
     if (validValues.length === 0) {
+        return null;
+    }
+
+    return validValues.reduce((acc, val) => acc + val, 0) / validValues.length;
+}
+
+function getAverageFormatted(parameter: ReportTableParameter): string {
+    if (props.averages && props.averages[parameter.id]) {
+        return props.averages[parameter.id].formatted;
+    }
+
+    const avg = getAverageNumeric(parameter);
+
+    if (avg === null) {
         return '—';
     }
 
-    const sum = validValues.reduce((acc, val) => acc + val, 0);
+    return formatNumericValue(avg, parameter.decimals);
+}
 
-    return formatNumericValue(sum / validValues.length, parameter.decimals);
+function isAverageOutsideLimits(parameter: ReportTableParameter): boolean {
+    const avg = getAverageNumeric(parameter);
+
+    return isValueOutsideLimits(avg, parameter);
 }
 
 function isParameterGroupStart(index: number): boolean {
@@ -178,13 +196,13 @@ function openObservations(row: ReportTableRow): void {
 }
 
 const COLUMN_WIDTHS = {
-    parameter: 320,
-    system: 180,
-    type: 76,
-    limits: 136,
-    valueMin: 84,
-    mean: 96,
-    chart: 84,
+    parameter: 280,
+    system: 165,
+    type: 62,
+    limits: 148,
+    chart: 74,
+    valueMin: 72,
+    mean: 84,
 } as const;
 
 const tableMinWidth = computed(
@@ -193,9 +211,9 @@ const tableMinWidth = computed(
         (props.showSystemColumn ? COLUMN_WIDTHS.system : 0) +
         COLUMN_WIDTHS.type +
         COLUMN_WIDTHS.limits +
+        (props.showCharts ? COLUMN_WIDTHS.chart : 0) +
         props.rows.length * COLUMN_WIDTHS.valueMin +
-        (props.showMean ? COLUMN_WIDTHS.mean : 0) +
-        (props.showCharts ? COLUMN_WIDTHS.chart : 0),
+        (props.showMean ? COLUMN_WIDTHS.mean : 0),
 );
 
 const totalColumnsCount = computed(
@@ -219,7 +237,8 @@ const totalColumnsCount = computed(
         />
 
         <div
-            class="max-h-[560px] w-full overflow-auto rounded-lg border border-border bg-card shadow-2xs"
+            data-test="report-horizontal-table-wrapper"
+            class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-2xs"
         >
             <table
                 class="w-full table-fixed border-separate border-spacing-0 tabular-nums"
@@ -236,21 +255,21 @@ const totalColumnsCount = computed(
                     />
                     <col :style="{ width: `${COLUMN_WIDTHS.type}px` }" />
                     <col :style="{ width: `${COLUMN_WIDTHS.limits}px` }" />
+                    <col
+                        v-if="showCharts"
+                        :style="{ width: `${COLUMN_WIDTHS.chart}px` }"
+                    />
                     <col v-for="row in rows" :key="`col-${row.timestamp}`" />
                     <col
                         v-if="showMean"
                         :style="{ width: `${COLUMN_WIDTHS.mean}px` }"
                     />
-                    <col
-                        v-if="showCharts"
-                        :style="{ width: `${COLUMN_WIDTHS.chart}px` }"
-                    />
                 </colgroup>
 
-                <thead class="sticky top-0 z-20 bg-muted/95 backdrop-blur-sm">
+                <thead class="bg-muted/95">
                     <tr class="text-[11px] font-semibold text-muted-foreground">
                         <th
-                            class="sticky left-0 z-30 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
+                            class="sticky left-0 z-20 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
                         >
                             Parâmetro
                         </th>
@@ -271,13 +290,20 @@ const totalColumnsCount = computed(
                         <th
                             class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
                         >
-                            Limites
+                            Limite
+                        </th>
+
+                        <th
+                            v-if="showCharts"
+                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
+                        >
+                            Gráficos
                         </th>
 
                         <th
                             v-for="row in rows"
                             :key="row.timestamp"
-                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground"
+                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground last:border-r-0"
                         >
                             <span
                                 class="inline-flex items-center justify-center gap-1"
@@ -298,16 +324,9 @@ const totalColumnsCount = computed(
 
                         <th
                             v-if="showMean"
-                            class="border-r border-b border-border bg-muted/95 px-2.5 py-2 text-center font-bold whitespace-nowrap text-foreground"
+                            class="border-b border-border px-2.5 py-2 text-center font-semibold whitespace-nowrap text-muted-foreground"
                         >
                             Média
-                        </th>
-
-                        <th
-                            v-if="showCharts"
-                            class="border-b border-border px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            Gráfico
                         </th>
                     </tr>
                 </thead>
@@ -340,7 +359,7 @@ const totalColumnsCount = computed(
                                     v-if="parameter.unit"
                                     class="shrink-0 text-[0.85em] font-medium text-muted-foreground"
                                 >
-                                    {{ parameter.unit }}
+                                    ({{ parameter.unit }})
                                 </span>
                             </div>
 
@@ -399,13 +418,13 @@ const totalColumnsCount = computed(
                             </span>
                         </td>
 
-                        <!-- Limites -->
+                        <!-- Limite -->
                         <td
                             class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
                         >
                             <span
                                 v-if="hasLimits(parameter)"
-                                class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
+                                class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[0.95em] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
                             >
                                 {{ formatLimitsLabel(parameter) }}
                             </span>
@@ -414,11 +433,36 @@ const totalColumnsCount = computed(
                             </span>
                         </td>
 
+                        <!-- Gráficos -->
+                        <td
+                            v-if="showCharts"
+                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
+                        >
+                            <div class="flex items-center justify-center gap-1">
+                                <button
+                                    type="button"
+                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+                                    title="Gráfico de tendência"
+                                    @click="emit('chart', parameter.id, 'line')"
+                                >
+                                    <LineChart class="size-3.5" />
+                                </button>
+                                <button
+                                    type="button"
+                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+                                    title="Gráfico em colunas"
+                                    @click="emit('chart', parameter.id, 'bar')"
+                                >
+                                    <BarChart3 class="size-3.5" />
+                                </button>
+                            </div>
+                        </td>
+
                         <!-- Medições dos Horários -->
                         <td
                             v-for="row in rows"
                             :key="`${parameter.id}-${row.timestamp}`"
-                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
+                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap last:border-r-0"
                             :class="
                                 isValueOutsideLimits(
                                     row.values[parameter.id],
@@ -442,34 +486,14 @@ const totalColumnsCount = computed(
                         <!-- Média -->
                         <td
                             v-if="showMean"
-                            class="border-r border-b border-border/70 bg-[var(--report-mean)] px-2.5 py-2 text-center font-semibold whitespace-nowrap text-foreground"
+                            class="border-b border-border/70 bg-transparent px-2.5 py-2 text-center font-normal whitespace-nowrap"
+                            :class="
+                                isAverageOutsideLimits(parameter)
+                                    ? 'text-[#c52c32] dark:text-[#ff8588]'
+                                    : 'text-muted-foreground'
+                            "
                         >
                             {{ getAverageFormatted(parameter) }}
-                        </td>
-
-                        <!-- Gráficos -->
-                        <td
-                            v-if="showCharts"
-                            class="border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            <div class="flex items-center justify-center gap-1">
-                                <button
-                                    type="button"
-                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
-                                    title="Gráfico de tendência"
-                                    @click="emit('chart', parameter.id, 'line')"
-                                >
-                                    <LineChart class="size-3.5" />
-                                </button>
-                                <button
-                                    type="button"
-                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
-                                    title="Gráfico em colunas"
-                                    @click="emit('chart', parameter.id, 'bar')"
-                                >
-                                    <BarChart3 class="size-3.5" />
-                                </button>
-                            </div>
                         </td>
                     </tr>
 

@@ -23,9 +23,12 @@ use Illuminate\Support\Facades\Route;
 Route::get('relatorios/acesso/{token}', PublicReportController::class)
     ->middleware('throttle:reports-public-view')
     ->name('reports.public.show');
-Route::post('relatorios/acesso/{token}/comentarios', PublicReportCommentController::class)
+Route::post('relatorios/acesso/{token}/comentarios', [PublicReportCommentController::class, 'store'])
     ->middleware('throttle:reports-public-comments')
     ->name('reports.public.comments.store');
+Route::patch('relatorios/acesso/{token}/comentarios/{comment}', [PublicReportCommentController::class, 'update'])
+    ->middleware('throttle:reports-public-comments')
+    ->name('reports.public.comments.update');
 Route::post('relatorios/acesso/{token}/notificar-interacoes', PublicReportInteractionController::class)
     ->middleware('throttle:reports-public-comments')
     ->name('reports.public.interactions.notify');
@@ -39,14 +42,17 @@ Route::prefix('{current_team}')
         Route::get('meus-relatorios', [UserReportController::class, 'index'])->name('reports.user.index');
         Route::get('meus-relatorios/{report}', [UserReportController::class, 'show'])->name('reports.user.show');
         Route::post('meus-relatorios/{report}/comentarios', [UserReportController::class, 'comment'])->name('reports.user.comments.store');
+        Route::patch('meus-relatorios/{report}/comentarios/{comment}', [UserReportController::class, 'updateComment'])->name('reports.user.comments.update');
         Route::post('meus-relatorios/{report}/notificar-interacoes', [UserReportController::class, 'notifyInteractions'])->name('reports.user.interactions.notify');
         Route::get('meus-relatorios/{report}/sistemas/{system}/grafico', [UserReportController::class, 'chart'])->name('reports.user.systems.chart');
 
         Route::get('relatorios', [ConsolidatedReportController::class, 'index'])->name('reports.index');
         Route::post('relatorios', [ConsolidatedReportController::class, 'store'])->name('reports.store');
         Route::get('relatorios/{report}', [ConsolidatedReportController::class, 'show'])->name('reports.show');
+        Route::delete('relatorios/{report}', [ConsolidatedReportController::class, 'destroy'])->name('reports.destroy');
         Route::get('relatorios/{report}/preview', [ConsolidatedReportController::class, 'preview'])->name('reports.preview');
         Route::post('relatorios/{report}/preview/comentarios', [ConsolidatedReportController::class, 'previewComment'])->name('reports.preview.comments.store');
+        Route::patch('relatorios/{report}/preview/comentarios/{comment}', [ConsolidatedReportController::class, 'updatePreviewComment'])->name('reports.preview.comments.update');
         Route::post('relatorios/{report}/preview/notificar-interacoes', [ConsolidatedReportController::class, 'previewNotifyInteractions'])->name('reports.preview.interactions.notify');
         Route::put('relatorios/{report}/sistemas', [ConsolidatedReportSystemController::class, 'update'])->name('reports.systems.update');
         Route::get('relatorios/{report}/sistemas/{system}/dados', [ConsolidatedReportSystemController::class, 'data'])->name('reports.systems.data');

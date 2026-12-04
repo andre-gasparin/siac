@@ -3,8 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -17,8 +19,10 @@ use Illuminate\Support\Carbon;
  * @property string $body
  * @property Carbon|null $notified_at
  * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  * @property-read User|null $user
  * @property-read ReportRecipient|null $recipient
+ * @property-read Collection<int, ReportCommentRevision> $revisions
  */
 #[Fillable(['team_id', 'report_id', 'report_item_id', 'user_id', 'report_recipient_id', 'body', 'notified_at'])]
 class ReportComment extends Model
@@ -61,5 +65,11 @@ class ReportComment extends Model
     public function recipient(): BelongsTo
     {
         return $this->belongsTo(ReportRecipient::class, 'report_recipient_id');
+    }
+
+    /** @return HasMany<ReportCommentRevision, $this> */
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(ReportCommentRevision::class);
     }
 }

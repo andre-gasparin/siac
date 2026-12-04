@@ -11,6 +11,7 @@ use App\Models\ParameterValuesComment;
 use App\Models\Report;
 use App\Models\ReportActivity;
 use App\Models\ReportComment;
+use App\Models\ReportCommentRevision;
 use App\Models\ReportItem;
 use App\Models\ReportItemRevision;
 use App\Models\ReportRecipient;
@@ -855,7 +856,7 @@ test('new report inherits hide_data defaults from the previous report and starts
         ->assertJsonPath('hide_data', true);
 });
 
-test('hide_data omits table data in client preview and user report views while keeping considerations', function () {
+test('hide_data keeps table data available for expansion in preview and user views while flagging initial collapsed state', function () {
     $report = createConsolidatedReport($this);
     $report->update(['status' => 'completed', 'finished_at' => now()]);
 
@@ -886,7 +887,7 @@ test('hide_data omits table data in client preview and user report views while k
             ->component('Reports/Preview')
             ->where('systems.0.item.hide_data', true)
             ->where('systems.0.item.comment', '<p>Consideração mantida</p>')
-            ->missing('dataBySystem.'.$this->system->id));
+            ->has('dataBySystem.'.$this->system->id.'.rows', 1));
 
     $this->actingAs($this->member)
         ->get(route('reports.user.show', [$this->team, $report]))
@@ -895,7 +896,7 @@ test('hide_data omits table data in client preview and user report views while k
             ->component('Reports/UserShow')
             ->where('systems.0.item.hide_data', true)
             ->where('systems.0.item.comment', '<p>Consideração mantida</p>')
-            ->missing('dataBySystem.'.$this->system->id));
+            ->has('dataBySystem.'.$this->system->id.'.rows', 1));
 });
 
 test('report show provides dataCountsBySystem and system data includes timestamp observations', function () {
@@ -1659,4 +1660,391 @@ test('consolidated report agent proofread mode skips enabled systems with empty 
         ->assertJsonPath('count', 0);
 
     expect(ReportSuggestion::query()->count())->toBe(0);
+});
+
+test('administrator can soft delete a report and public access stops working', function () {
+    $report = createConsolidatedReport($this);
+    $report->update(['status' => 'completed', 'finished_at' => now()]);
+
+    $token = 'soft-delete-public-token';
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'user_id' => $this->member->id,
+        'name' => $this->member->name,
+        'email' => $this->member->email,
+        'access_token' => $token,
+        'token_hash' => hash('sha256', $token),
+    ]);
+
+    $this->actingAs($this->member)
+        ->delete(route('reports.destroy', [$this->team, $report]))
+        ->assertForbidden();
+
+    $otherTeam = Team::factory()->create();
+    $otherTeam->members()->attach($this->admin, ['role' => 'admin']);
+
+    $this->actingAs($this->admin)
+        ->delete(route('reports.destroy', [$otherTeam, $report]))
+        ->assertNotFound();
+
+    $this->actingAs($this->admin)
+        ->from(route('reports.index', $this->team))
+        ->delete(route('reports.destroy', [$this->team, $report]))
+        ->assertRedirect(route('reports.index', $this->team));
+
+    expect($report->refresh()->trashed())->toBeTrue()
+        ->and(ReportActivity::query()->where('report_id', $report->id)->where('action', 'report.deleted')->exists())->toBeTrue();
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.index', $this->team))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Index')
+            ->has('reports.data', 0));
+
+    $this->get(route('reports.public.show', ['token' => $token]))
+        ->assertNotFound();
+});
+
+test('authors can edit only their own comments across preview, user, and public views with revision history', function () {
+    $report = createConsolidatedReport($this);
+    $report->update(['status' => 'completed', 'finished_at' => now()]);
+
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Consideração inicial.</p>',
+    ]);
+
+    $token = 'edit-comment-public-token';
+    $recipient = ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'user_id' => $this->member->id,
+        'name' => $this->member->name,
+        'email' => $this->member->email,
+        'access_token' => $token,
+        'token_hash' => hash('sha256', $token),
+    ]);
+
+    $adminComment = ReportComment::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'report_item_id' => $item->id,
+        'user_id' => $this->admin->id,
+        'body' => 'Texto original da Consucal',
+        'notified_at' => now(),
+    ]);
+
+    $memberComment = ReportComment::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'report_item_id' => $item->id,
+        'user_id' => $this->member->id,
+        'report_recipient_id' => $recipient->id,
+        'body' => 'Texto original do cliente',
+        'notified_at' => now(),
+    ]);
+
+    // Admin edits own comment in preview
+    $this->actingAs($this->admin)
+        ->patch(route('reports.preview.comments.update', [$this->team, $report, $adminComment]), [
+            'body' => 'Texto revisado da Consucal',
+        ])
+        ->assertRedirect();
+
+    expect($adminComment->refresh()->body)->toBe('Texto revisado da Consucal')
+        ->and($adminComment->notified_at)->toBeNull()
+        ->and(ReportCommentRevision::query()->where('report_comment_id', $adminComment->id)->count())->toBe(1)
+        ->and(ReportCommentRevision::query()->where('report_comment_id', $adminComment->id)->value('body'))->toBe('Texto original da Consucal');
+
+    // Admin cannot edit member's comment
+    $this->actingAs($this->admin)
+        ->patch(route('reports.preview.comments.update', [$this->team, $report, $memberComment]), [
+            'body' => 'Tentativa indevida',
+        ])
+        ->assertForbidden();
+
+    // Member edits own comment via authenticated user view
+    $this->actingAs($this->member)
+        ->patch(route('reports.user.comments.update', [$this->team, $report, $memberComment]), [
+            'body' => 'Texto revisado pelo usuário',
+        ])
+        ->assertRedirect();
+
+    expect($memberComment->refresh()->body)->toBe('Texto revisado pelo usuário')
+        ->and($memberComment->notified_at)->toBeNull()
+        ->and(ReportCommentRevision::query()->where('report_comment_id', $memberComment->id)->count())->toBe(1);
+
+    // Member cannot edit admin's comment
+    $this->actingAs($this->member)
+        ->patch(route('reports.user.comments.update', [$this->team, $report, $adminComment]), [
+            'body' => 'Tentativa indevida cliente',
+        ])
+        ->assertForbidden();
+
+    // Public recipient edits own comment via token
+    $this->patch(route('reports.public.comments.update', [$token, $memberComment]), [
+        'body' => 'Texto revisado via link público',
+    ])->assertRedirect();
+
+    expect($memberComment->refresh()->body)->toBe('Texto revisado via link público')
+        ->and(ReportCommentRevision::query()->where('report_comment_id', $memberComment->id)->count())->toBe(2);
+
+    // Public recipient cannot edit admin's comment
+    $this->patch(route('reports.public.comments.update', [$token, $adminComment]), [
+        'body' => 'Tentativa indevida pública',
+    ])->assertForbidden();
+
+    // Preview returns revision history in serialized comments
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Preview')
+            ->where('systems.0.item.comments.0.body', 'Texto revisado da Consucal')
+            ->has('systems.0.item.comments.0.history', 1)
+            ->where('systems.0.item.comments.0.history.0.body', 'Texto original da Consucal')
+            ->where('systems.0.item.comments.1.body', 'Texto revisado via link público')
+            ->has('systems.0.item.comments.1.history', 2));
+});
+
+test('preview, user view, and public view follow monitored system sort_order even when report items have zero or stale sort_order', function () {
+    $thirdSystem = MonitoredSystem::query()->create([
+        'team_id' => $this->team->id,
+        'name' => 'Caldeira A',
+        'sort_order' => 3,
+        'is_active' => true,
+    ]);
+    $fourthSystem = MonitoredSystem::query()->create([
+        'team_id' => $this->team->id,
+        'name' => 'Caldeira B',
+        'sort_order' => 4,
+        'is_active' => true,
+    ]);
+
+    Parameter::query()->create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $this->otherSystem->id,
+        'name' => 'pH',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    Parameter::query()->create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $thirdSystem->id,
+        'name' => 'Condutividade',
+        'decimals' => 1,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    Parameter::query()->create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $fourthSystem->id,
+        'name' => 'Dureza',
+        'decimals' => 1,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $report = createConsolidatedReport($this);
+    $report->update(['status' => 'completed', 'finished_at' => now()]);
+
+    // Create ReportItems in reverse order with sort_order = 0 (like imported/legacy items)
+    $parentItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->otherSystem->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+        'comment' => '<p>Consideração salva grupo</p>',
+    ]);
+    // Child B created before Child A even though Child A has smaller MonitoredSystem.sort_order
+    ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $fourthSystem->id,
+        'parent_report_item_id' => $parentItem->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+    ]);
+    ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $thirdSystem->id,
+        'parent_report_item_id' => $parentItem->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+    ]);
+    ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 99,
+        'show_data_results' => true,
+        'comment' => '<p>Consideração salva sistema</p>',
+    ]);
+
+    // Reorder systems in team settings so Água bruta comes last and Água tratada comes first
+    $this->otherSystem->update(['sort_order' => 1]);
+    $thirdSystem->update(['sort_order' => 2]);
+    $fourthSystem->update(['sort_order' => 3]);
+    $this->system->update(['sort_order' => 4]);
+
+    $token = 'ordered-preview-token-123';
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'user_id' => $this->member->id,
+        'name' => $this->member->name,
+        'email' => $this->member->email,
+        'access_token' => $token,
+        'token_hash' => hash('sha256', $token),
+    ]);
+
+    $assertOrderedView = function ($page, string $component) use ($thirdSystem, $fourthSystem): void {
+        $page->component($component)
+            ->has('systems', 2)
+            ->where('systems.0.id', $this->otherSystem->id)
+            ->where('systems.0.sort_order', 1)
+            ->where('systems.0.name', 'Água tratada, Caldeira A e Caldeira B')
+            ->where('systems.1.id', $this->system->id)
+            ->where('systems.1.sort_order', 4)
+            ->where('systems.1.name', 'Água bruta')
+            ->where("dataBySystem.{$this->otherSystem->id}.parameters.0.monitored_system_id", $this->otherSystem->id)
+            ->where("dataBySystem.{$this->otherSystem->id}.parameters.1.monitored_system_id", $thirdSystem->id)
+            ->where("dataBySystem.{$this->otherSystem->id}.parameters.2.monitored_system_id", $fourthSystem->id);
+    };
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOrderedView($page, 'Reports/Preview'));
+
+    $this->actingAs($this->member)
+        ->get(route('reports.user.show', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOrderedView($page, 'Reports/UserShow'));
+
+    $this->get(route('reports.public.show', ['token' => $token]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOrderedView($page, 'Reports/Public'));
+});
+
+test('ungrouping a parent promotes the first child according to monitored system sort_order', function () {
+    $childLate = MonitoredSystem::query()->create([
+        'team_id' => $this->team->id,
+        'name' => 'Sistema Z',
+        'sort_order' => 10,
+        'is_active' => true,
+    ]);
+    $childEarly = MonitoredSystem::query()->create([
+        'team_id' => $this->team->id,
+        'name' => 'Sistema A',
+        'sort_order' => 5,
+        'is_active' => true,
+    ]);
+
+    $report = createConsolidatedReport($this);
+
+    $parentItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+    ]);
+    $lateItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $childLate->id,
+        'parent_report_item_id' => $parentItem->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+    ]);
+    $earlyItem = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $childEarly->id,
+        'parent_report_item_id' => $parentItem->id,
+        'date_reference' => '2026-08-04',
+        'sort_order' => 0,
+        'show_data_results' => true,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.systems.update', [$this->team, $report]), [
+            'system_id' => $this->system->id,
+            'parent_system_id' => null,
+        ])
+        ->assertOk();
+
+    expect($earlyItem->refresh()->parent_report_item_id)->toBeNull()
+        ->and($lateItem->refresh()->parent_report_item_id)->toBe($earlyItem->id);
+});
+
+test('non-legacy items without saved content do not appear in preview, user, or public views even when show_data_results is true', function () {
+    $report = createConsolidatedReport($this);
+    $report->update(['status' => 'completed', 'finished_at' => now()]);
+
+    ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => null,
+    ]);
+
+    ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->otherSystem->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => null,
+        'metadata' => ['legacy_id' => 'legacy-item-1'],
+    ]);
+
+    $token = 'empty-item-filter-token';
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'user_id' => $this->member->id,
+        'name' => $this->member->name,
+        'email' => $this->member->email,
+        'access_token' => $token,
+        'token_hash' => hash('sha256', $token),
+    ]);
+
+    $assertOnlyLegacy = function ($page, string $component): void {
+        $page->component($component)
+            ->has('systems', 1)
+            ->where('systems.0.id', $this->otherSystem->id);
+    };
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOnlyLegacy($page, 'Reports/Preview'));
+
+    $this->actingAs($this->member)
+        ->get(route('reports.user.show', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOnlyLegacy($page, 'Reports/UserShow'));
+
+    $this->get(route('reports.public.show', ['token' => $token]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $assertOnlyLegacy($page, 'Reports/Public'));
 });

@@ -7,6 +7,7 @@ use App\Features\Reports\Services\ReportDeliveryService;
 use App\Http\Controllers\Controller;
 use App\Models\MonitoredSystem;
 use App\Models\Report;
+use App\Models\ReportComment;
 use App\Models\Team;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -69,6 +70,31 @@ class UserReportController extends Controller
         );
 
         return back();
+    }
+
+    public function updateComment(
+        Request $request,
+        Team $current_team,
+        Report $report,
+        ReportComment $comment,
+        ConsolidatedReportService $reports,
+    ): RedirectResponse {
+        abort_unless($report->team_id === $current_team->id, 404);
+        abort_unless($report->status === 'completed', 404);
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:5000', 'not_regex:/^\s*$/'],
+        ]);
+
+        $reports->updateComment(
+            $current_team,
+            $report,
+            $request->user(),
+            $comment,
+            $validated['body'],
+        );
+
+        return back()->with('success', 'Comentário atualizado.');
     }
 
     public function notifyInteractions(

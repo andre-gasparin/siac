@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { router } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import {
     AlertTriangle,
-    ArrowLeft,
     CalendarDays,
     CheckCircle2,
     ChevronDown,
@@ -10,13 +9,14 @@ import {
     Link2,
     Loader2,
     Mail,
-    MessageSquare,
     MessageSquareText,
-    Plus,
+    Pencil,
     ShieldCheck,
     Users,
 } from '@lucide/vue';
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import ClientReportCommentsSection from '@/features/reports/components/ClientReportCommentsSection.vue';
+import type { ClientReportCommentItem } from '@/features/reports/components/ClientReportCommentsSection.vue';
 import ClientReportDeviationsModal from '@/features/reports/components/ClientReportDeviationsModal.vue';
 import type { SummarySystemRow } from '@/features/reports/components/ClientReportSummaryPanel.vue';
 import ClientReportToolbar from '@/features/reports/components/ClientReportToolbar.vue';
@@ -38,6 +38,7 @@ import type {
     ReportTableData,
     ReportTableParameter,
 } from '@/features/reports/types';
+import { show as showReport } from '@/routes/reports';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
 import { Button } from '@/shared/components/ui/button';
 import {
@@ -50,15 +51,7 @@ import {
 } from '@/shared/components/ui/dialog';
 import type { Team } from '@/shared/types';
 
-interface ReportComment {
-    id: number;
-    author: string;
-    body: string;
-    is_consucal: boolean;
-    is_own?: boolean;
-    created_at: string;
-    notified_at?: string | null;
-}
+type ReportComment = ClientReportCommentItem;
 
 interface ReportItem {
     id: number;
@@ -112,6 +105,7 @@ const props = withDefaults(
         isPreview?: boolean;
         currentTeam?: Team;
         commentSubmitUrlGenerator: (systemItemId?: number) => string;
+        commentUpdateUrlGenerator?: (commentId: number) => string;
         notifyInteractionsUrl?: string;
         chartUrlGenerator: (
             systemId: number,
@@ -125,6 +119,7 @@ const props = withDefaults(
         activeRecipientsCount: undefined,
         isPreview: false,
         currentTeam: undefined,
+        commentUpdateUrlGenerator: undefined,
         notifyInteractionsUrl: undefined,
     },
 );
@@ -154,8 +149,12 @@ const tableOpenBySystem = reactive<Record<number, boolean>>({});
 const groupModeByBlock = reactive<Record<number, 'system' | 'parameter'>>({});
 const repliesOpenByBlock = reactive<Record<number, boolean>>({});
 const composingByBlock = reactive<Record<number, boolean>>({});
-const commentBodies = reactive<Record<number, string>>({});
 const isSubmittingComment = reactive<Record<number, boolean>>({});
+const commentFeedbackByBlock = reactive<Record<number, string>>({});
+const commentSectionRefs = reactive<
+    Record<number, InstanceType<typeof ClientReportCommentsSection> | null>
+>({});
+const seenCommentIds = ref<number[]>([]);
 const showRecipientsList = ref(false);
 const highlightedBlockId = ref<number | null>(null);
 const dockAnchorRef = ref<HTMLElement | null>(null);
@@ -207,7 +206,7 @@ const queuedRecipientsCount = computed(
 );
 
 function isTableOpen(system: SystemSection): boolean {
-    if (system.item.hide_data || !props.dataBySystem[system.id]) {
+    if (!props.dataBySystem[system.id]) {
         return false;
     }
 
@@ -215,11 +214,11 @@ function isTableOpen(system: SystemSection): boolean {
         return tableOpenBySystem[system.id];
     }
 
-    return true;
+    return !system.item.hide_data;
 }
 
 function toggleTable(system: SystemSection): void {
-    if (system.item.hide_data || !props.dataBySystem[system.id]) {
+    if (!props.dataBySystem[system.id]) {
         return;
     }
 
@@ -313,7 +312,7 @@ function getMetricsForBlock(
     system: SystemSection,
     filterSubSystemId?: number | null,
 ) {
-    if (system.item.hide_data || !props.dataBySystem[system.id]) {
+    if (!props.dataBySystem[system.id]) {
         return computeSystemStats(undefined);
     }
 
@@ -324,7 +323,7 @@ const summaryRows = computed<SummarySystemRow[]>(() =>
     props.systems.map((system) => ({
         id: system.id,
         name: system.name,
-        hideData: system.item.hide_data || !props.dataBySystem[system.id],
+        hideData: !props.dataBySystem[system.id],
         metrics: getMetricsForBlock(system),
     })),
 );
@@ -355,9 +354,87 @@ const centralComments = computed<CentralCommentEntry[]>(() =>
             isConsucal: comment.is_consucal,
             body: comment.body,
             createdAt: comment.created_at,
+            updatedAt: comment.updated_at,
+            history: comment.history,
         })),
     ),
 );
+
+const seenStorageKey = computed(() => {
+    const role =
+        props.isPreview || props.recipient?.is_admin ? 'admin' : 'client';
+
+    return `siac:report-seen-comments:${props.report.id}:${role}`;
+});
+
+function loadSeenCommentIds(): void {
+    try {
+        const raw = window.localStorage.getItem(seenStorageKey.value);
+
+        if (!raw) {
+            return;
+        }
+
+        const parsed = JSON.parse(raw);
+
+        if (Array.isArray(parsed)) {
+            seenCommentIds.value = parsed.filter(
+                (id): id is number => typeof id === 'number',
+            );
+        }
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+function persistSeenCommentIds(ids: number[]): void {
+    seenCommentIds.value = ids;
+
+    try {
+        window.localStorage.setItem(seenStorageKey.value, JSON.stringify(ids));
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+function markCommentsSeen(commentIds: number[]): void {
+    if (commentIds.length === 0) {
+        return;
+    }
+
+    const merged = Array.from(
+        new Set([...seenCommentIds.value, ...commentIds]),
+    );
+
+    if (merged.length !== seenCommentIds.value.length) {
+        persistSeenCommentIds(merged);
+    }
+}
+
+function getUnreadCountForSystem(system: SystemSection): number {
+    return system.item.comments.filter(
+        (comment) =>
+            !comment.is_own && !seenCommentIds.value.includes(comment.id),
+    ).length;
+}
+
+const totalUnreadCommentsCount = computed(() =>
+    props.systems.reduce(
+        (total, system) => total + getUnreadCountForSystem(system),
+        0,
+    ),
+);
+
+function markAllCommentsSeen(): void {
+    const allIds = props.systems.flatMap((system) =>
+        system.item.comments.map((comment) => comment.id),
+    );
+    markCommentsSeen(allIds);
+}
+
+onMounted(() => {
+    loadSeenCommentIds();
+});
 
 async function navigateToBlock(systemId: number): Promise<void> {
     const system = props.systems.find((s) => s.id === systemId);
@@ -365,7 +442,7 @@ async function navigateToBlock(systemId: number): Promise<void> {
     if (system) {
         compactBlockIds[system.id] = false;
 
-        if (!system.item.hide_data && props.dataBySystem[system.id]) {
+        if (props.dataBySystem[system.id]) {
             tableOpenBySystem[system.id] = true;
         }
     }
@@ -411,17 +488,28 @@ function openChart(
     };
 }
 
-function toggleReplies(systemId: number): void {
-    repliesOpenByBlock[systemId] = !repliesOpenByBlock[systemId];
+function toggleReplies(system: SystemSection): void {
+    const next = !repliesOpenByBlock[system.id];
+    repliesOpenByBlock[system.id] = next;
+
+    if (next) {
+        markCommentsSeen(system.item.comments.map((comment) => comment.id));
+    }
 }
 
 function toggleCompose(system: SystemSection): void {
     const next = !composingByBlock[system.id];
     composingByBlock[system.id] = next;
+    commentFeedbackByBlock[system.id] = '';
 
     if (next) {
         repliesOpenByBlock[system.id] = true;
+        markCommentsSeen(system.item.comments.map((comment) => comment.id));
     }
+}
+
+function cancelCompose(system: SystemSection): void {
+    composingByBlock[system.id] = false;
 }
 
 interface OwnInteractionEntry {
@@ -560,14 +648,15 @@ function confirmNotifyInteractions(): void {
     );
 }
 
-function publishComment(system: SystemSection): void {
-    const body = commentBodies[system.item.id]?.trim();
+function publishComment(system: SystemSection, rawBody: string): void {
+    const body = rawBody.trim();
 
     if (!body || isSubmittingComment[system.item.id]) {
         return;
     }
 
     isSubmittingComment[system.item.id] = true;
+    commentFeedbackByBlock[system.id] = '';
     const url = props.commentSubmitUrlGenerator(system.item.id);
 
     router.post(
@@ -579,10 +668,53 @@ function publishComment(system: SystemSection): void {
         {
             preserveScroll: true,
             onSuccess: () => {
-                commentBodies[system.item.id] = '';
+                commentSectionRefs[system.id]?.resetDraft();
                 composingByBlock[system.id] = false;
                 repliesOpenByBlock[system.id] = true;
                 pendingPanelOpen.value = true;
+                commentFeedbackByBlock[system.id] =
+                    'Comentário registrado. Notificação por e-mail disponível na central flutuante.';
+                notifyStatusMessage.value = '';
+                notifyErrorMessage.value = '';
+            },
+            onFinish: () => {
+                isSubmittingComment[system.item.id] = false;
+            },
+        },
+    );
+}
+
+function updateComment(
+    system: SystemSection,
+    commentId: number,
+    rawBody: string,
+): void {
+    const body = rawBody.trim();
+
+    if (
+        !body ||
+        !props.commentUpdateUrlGenerator ||
+        isSubmittingComment[system.item.id]
+    ) {
+        return;
+    }
+
+    isSubmittingComment[system.item.id] = true;
+    commentFeedbackByBlock[system.id] = '';
+    const url = props.commentUpdateUrlGenerator(commentId);
+
+    router.patch(
+        url,
+        { body },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                commentSectionRefs[system.id]?.resetDraft();
+                composingByBlock[system.id] = false;
+                repliesOpenByBlock[system.id] = true;
+                pendingPanelOpen.value = true;
+                commentFeedbackByBlock[system.id] =
+                    'Edição salva no histórico do comentário.';
                 notifyStatusMessage.value = '';
                 notifyErrorMessage.value = '';
             },
@@ -623,14 +755,20 @@ function publishComment(system: SystemSection): void {
                         </span>
                     </div>
 
-                    <a
+                    <Link
                         v-if="currentTeam"
-                        :href="`/${currentTeam.slug}/relatorios/${report.id}`"
-                        class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--report-admin-btn)] px-3 py-1.5 text-xs font-bold text-[var(--report-admin-btn-ink)] shadow-2xs transition hover:bg-[var(--report-admin-btn-hover)]"
+                        :href="
+                            showReport.url({
+                                current_team: currentTeam.slug,
+                                report: report.id,
+                            })
+                        "
+                        data-test="preview-edit-button"
+                        class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--report-admin-btn-border)] bg-[var(--report-admin-btn)] px-3.5 py-1.5 text-xs font-bold text-[var(--report-admin-btn-ink)] shadow-sm transition hover:bg-[var(--report-admin-btn-hover)]"
                     >
-                        <ArrowLeft class="size-3.5" />
+                        <Pencil class="size-3.5" />
                         <span>Ir para o modo de edição</span>
-                    </a>
+                    </Link>
                 </div>
 
                 <div
@@ -757,71 +895,59 @@ function publishComment(system: SystemSection): void {
                     class="overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm"
                 >
                     <div
-                        class="flex flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-6"
+                        class="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 lg:px-6"
                     >
                         <div class="flex min-w-0 flex-1 items-center gap-5">
                             <div
-                                class="shrink-0 rounded-md bg-white p-1.5 shadow-2xs"
+                                class="shrink-0 dark:rounded-md dark:bg-[#f8fafb] dark:p-1.5"
                             >
                                 <img
                                     src="/logo.png"
                                     alt="Consucal — consultoria química para caldeiras"
-                                    class="h-10 w-auto object-contain sm:h-11"
+                                    class="h-10 w-auto object-contain sm:h-12"
                                 />
                             </div>
 
                             <div
                                 class="min-w-0 flex-1 border-l border-border pl-5"
                             >
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <h1
-                                        class="text-base font-bold tracking-tight text-foreground lg:text-lg"
-                                    >
-                                        {{ report.title }}
-                                    </h1>
-                                    <span
-                                        class="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
-                                        :class="
-                                            report.status === 'completed'
-                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                        "
-                                    >
-                                        {{
-                                            report.status === 'completed'
-                                                ? 'Emitido'
-                                                : 'Em Elaboração'
-                                        }}
-                                    </span>
-                                </div>
+                                <h1
+                                    class="text-lg font-semibold tracking-tight text-foreground sm:text-xl lg:text-[23px]"
+                                >
+                                    Relatório de Controle Químico
+                                </h1>
 
                                 <div
-                                    class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+                                    class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground"
                                 >
-                                    <span class="font-semibold text-foreground">
-                                        {{ report.team_name }}
-                                    </span>
                                     <span
-                                        class="inline-flex items-center gap-1"
+                                        class="inline-flex items-center gap-1.5"
                                     >
-                                        <CalendarDays class="size-3.5" />
-                                        <span class="font-semibold uppercase">
-                                            Referência:
+                                        <span
+                                            class="text-[11px] font-bold tracking-wider uppercase"
+                                        >
+                                            DATA DE REFERÊNCIA
                                         </span>
-                                        <strong class="text-foreground">
+                                        <strong
+                                            class="text-[15px] font-bold text-foreground tabular-nums"
+                                        >
                                             {{
                                                 formatDateBr(
                                                     report.date_reference,
                                                 )
                                             }}
                                         </strong>
+                                        <CalendarDays
+                                            class="size-3.5 text-muted-foreground"
+                                        />
                                     </span>
+
                                     <button
                                         v-if="
                                             isPreview || recipients.length > 0
                                         "
                                         type="button"
-                                        class="inline-flex items-center gap-1 border-l border-border pl-3 font-medium text-primary hover:underline"
+                                        class="inline-flex items-center gap-1 border-l border-border pl-3 text-xs font-medium text-muted-foreground transition hover:text-primary hover:underline"
                                         @click="
                                             isPreview
                                                 ? emit('openRecipients')
@@ -831,7 +957,7 @@ function publishComment(system: SystemSection): void {
                                     >
                                         <Users class="size-3.5" />
                                         <span>Destinatários</span>
-                                        <span class="font-bold">
+                                        <span class="font-semibold">
                                             ({{
                                                 isPreview
                                                     ? activeCount
@@ -843,14 +969,7 @@ function publishComment(system: SystemSection): void {
                             </div>
                         </div>
 
-                        <div
-                            v-if="
-                                (recipient && !isPreview) ||
-                                report.team_logo_url ||
-                                currentTeam?.logoUrl
-                            "
-                            class="ml-auto flex shrink-0 items-center gap-3"
-                        >
+                        <div class="ml-auto flex shrink-0 items-center gap-4">
                             <!-- Identificação do Destinatário (quando aplicável) -->
                             <div
                                 v-if="recipient && !isPreview"
@@ -871,21 +990,39 @@ function publishComment(system: SystemSection): void {
                                 </p>
                             </div>
 
+                            <!-- Identidade institucional da empresa (Logo + Nome abaixo) -->
                             <div
-                                v-if="
-                                    report.team_logo_url || currentTeam?.logoUrl
-                                "
-                                class="flex h-12 max-w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1.5 shadow-2xs"
+                                data-test="report-client-brand"
+                                class="flex min-w-[136px] shrink-0 flex-col items-center justify-center gap-1 text-center"
                             >
-                                <img
-                                    :src="
+                                <div
+                                    v-if="
                                         report.team_logo_url ||
-                                        currentTeam?.logoUrl ||
-                                        ''
+                                        currentTeam?.logoUrl
                                     "
-                                    :alt="`Logo de ${report.team_name}`"
-                                    class="max-h-full max-w-full object-contain"
-                                />
+                                    class="flex h-12 max-w-[110px] items-center justify-center dark:rounded dark:bg-[#f8fafb] dark:p-1"
+                                >
+                                    <img
+                                        :src="
+                                            report.team_logo_url ||
+                                            currentTeam?.logoUrl ||
+                                            ''
+                                        "
+                                        :alt="`Logo de ${report.team_name}`"
+                                        class="max-h-full max-w-full object-contain"
+                                    />
+                                </div>
+                                <span
+                                    class="font-semibold whitespace-nowrap text-foreground"
+                                    :class="
+                                        report.team_logo_url ||
+                                        currentTeam?.logoUrl
+                                            ? 'text-xs'
+                                            : 'text-sm'
+                                    "
+                                >
+                                    {{ report.team_name }}
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -956,12 +1093,14 @@ function publishComment(system: SystemSection): void {
                     :summary-rows="summaryRows"
                     :summary-totals="summaryTotals"
                     :central-comments="centralComments"
+                    :unread-comments-count="totalUnreadCommentsCount"
                     :tools-collapsed="toolsCollapsed"
                     @update:preferences="(prefs) => (preferences = prefs)"
                     @update:tools-collapsed="setToolsCollapsed"
                     @set-view-mode="setViewMode"
                     @reset-preferences="resetPreferences"
                     @navigate-system="navigateToBlock"
+                    @central-opened="markAllCommentsSeen"
                 />
             </div>
 
@@ -1194,7 +1333,7 @@ function publishComment(system: SystemSection): void {
                             </div>
                         </template>
 
-                        <!-- Sistema Individual (ou Tabela Oculta) -->
+                        <!-- Sistema Individual -->
                         <div
                             v-else
                             role="button"
@@ -1202,7 +1341,6 @@ function publishComment(system: SystemSection): void {
                             :aria-expanded="isTableOpen(system)"
                             class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition"
                             :class="
-                                !system.item.hide_data &&
                                 dataBySystem[system.id]
                                     ? 'cursor-pointer hover:bg-[var(--report-hover)]'
                                     : ''
@@ -1234,22 +1372,7 @@ function publishComment(system: SystemSection): void {
                                 class="flex flex-wrap items-center gap-3 text-xs tabular-nums"
                             >
                                 <template
-                                    v-if="
-                                        system.item.hide_data ||
-                                        !dataBySystem[system.id]
-                                    "
-                                >
-                                    <span
-                                        class="text-[11px] font-medium text-muted-foreground"
-                                    >
-                                        Tabela oculta no relatório
-                                    </span>
-                                </template>
-
-                                <template
-                                    v-else-if="
-                                        getMetricsForBlock(system).total > 0
-                                    "
+                                    v-if="getMetricsForBlock(system).total > 0"
                                 >
                                     <span class="text-muted-foreground">
                                         <strong class="text-foreground">{{
@@ -1310,11 +1433,9 @@ function publishComment(system: SystemSection): void {
                                 </span>
 
                                 <button
-                                    v-if="
-                                        !system.item.hide_data &&
-                                        dataBySystem[system.id]
-                                    "
+                                    v-if="dataBySystem[system.id]"
                                     type="button"
+                                    data-test="toggle-system-table-btn"
                                     :aria-expanded="isTableOpen(system)"
                                     :title="
                                         isTableOpen(system)
@@ -1427,10 +1548,18 @@ function publishComment(system: SystemSection): void {
                         class="border-t border-border p-4 lg:px-5"
                     >
                         <div
-                            class="mb-2 flex items-center gap-2 text-[11.5px] font-semibold text-primary"
+                            data-test="considerations-heading"
+                            class="mb-3 flex items-center gap-2 font-bold text-[var(--report-blue-dark)]"
+                            :style="{
+                                fontSize: `${preferences.technicalFont + 2}px`,
+                            }"
                         >
-                            <ClipboardList class="size-4" />
-                            <h3>Considerações Consucal</h3>
+                            <ClipboardList
+                                class="size-5 shrink-0 text-primary"
+                            />
+                            <h3 class="leading-snug font-bold">
+                                Considerações Consucal
+                            </h3>
                         </div>
 
                         <div
@@ -1452,147 +1581,39 @@ function publishComment(system: SystemSection): void {
                         </p>
                     </div>
 
-                    <!-- Comentários / Respostas (Faixa compacta expansível) -->
-                    <div
+                    <!-- Comentários / Respostas (Faixa compacta expansível conforme HTML) -->
+                    <ClientReportCommentsSection
                         v-if="!compactBlockIds[system.id]"
-                        class="border-t border-[var(--report-interaction-border)] bg-[var(--report-interaction-bg)] px-4 py-2.5 lg:px-5"
-                    >
-                        <div
-                            class="flex flex-wrap items-center justify-between gap-2"
-                        >
-                            <button
-                                type="button"
-                                :aria-expanded="
-                                    Boolean(repliesOpenByBlock[system.id])
-                                "
-                                class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--report-interaction-ink)] transition hover:text-primary"
-                                @click="toggleReplies(system.id)"
-                            >
-                                <MessageSquare
-                                    class="size-3.5 text-[var(--report-interaction-ink)] opacity-80"
-                                />
-                                <span>Comentários / Respostas</span>
-                                <strong class="tabular-nums">
-                                    ({{ system.item.comments.length }})
-                                </strong>
-                                <ChevronDown
-                                    class="size-3.5 text-[var(--report-interaction-ink)] opacity-80 transition-transform duration-200"
-                                    :class="
-                                        repliesOpenByBlock[system.id]
-                                            ? 'rotate-180'
-                                            : ''
-                                    "
-                                />
-                            </button>
-
-                            <button
-                                type="button"
-                                class="inline-flex items-center gap-1 rounded-md border border-[var(--report-interaction-border)] bg-card px-2.5 py-1 text-[11px] font-semibold text-[var(--report-interaction-ink)] transition hover:bg-[var(--report-interaction-hover)]"
-                                @click="toggleCompose(system)"
-                            >
-                                <Plus class="size-3" />
-                                <span>Comentar</span>
-                            </button>
-                        </div>
-
-                        <div
-                            v-if="repliesOpenByBlock[system.id]"
-                            class="mt-3 space-y-2"
-                        >
-                            <div
-                                v-if="system.item.comments.length === 0"
-                                class="text-xs text-muted-foreground"
-                            >
-                                Nenhuma interação registrada.
-                            </div>
-
-                            <div
-                                v-for="comment in system.item.comments"
-                                :key="comment.id"
-                                class="rounded-r-lg border border-l-2 border-border/80 bg-card p-3 text-xs"
-                                :class="
-                                    comment.is_consucal
-                                        ? 'border-l-primary'
-                                        : 'border-l-slate-400'
-                                "
-                            >
-                                <div
-                                    class="flex flex-wrap items-center justify-between gap-2"
-                                >
-                                    <div class="flex items-center gap-1.5">
-                                        <strong
-                                            class="font-semibold text-foreground"
-                                        >
-                                            {{ comment.author }}
-                                        </strong>
-                                        <span
-                                            class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                                            :class="
-                                                comment.is_consucal
-                                                    ? 'bg-primary/10 text-primary'
-                                                    : 'bg-muted text-muted-foreground'
-                                            "
-                                        >
-                                            {{
-                                                comment.is_consucal
-                                                    ? 'Consucal'
-                                                    : 'Cliente'
-                                            }}
-                                        </span>
-                                    </div>
-                                    <time
-                                        class="text-[11px] text-muted-foreground"
-                                    >
-                                        {{
-                                            formatDateTimeBr(comment.created_at)
-                                        }}
-                                    </time>
-                                </div>
-                                <p
-                                    class="mt-1.5 whitespace-pre-wrap text-foreground/90"
-                                >
-                                    {{ comment.body }}
-                                </p>
-                            </div>
-                        </div>
-
-                        <form
-                            v-if="composingByBlock[system.id]"
-                            class="mt-3 space-y-2"
-                            @submit.prevent="publishComment(system)"
-                        >
-                            <textarea
-                                v-model="commentBodies[system.item.id]"
-                                rows="3"
-                                maxlength="5000"
-                                placeholder="Escreva um comentário sobre este bloco..."
-                                class="w-full rounded-lg border border-input bg-card p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-hidden"
-                            />
-                            <div class="flex items-center justify-end gap-2">
-                                <button
-                                    type="button"
-                                    class="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
-                                    @click="composingByBlock[system.id] = false"
-                                >
-                                    Cancelar
-                                </button>
-                                <button
-                                    type="submit"
-                                    :disabled="
-                                        isSubmittingComment[system.item.id] ||
-                                        !commentBodies[system.item.id]?.trim()
-                                    "
-                                    class="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
-                                >
-                                    {{
-                                        isSubmittingComment[system.item.id]
-                                            ? 'Enviando…'
-                                            : 'Registrar comentário'
-                                    }}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+                        :ref="
+                            (el) => {
+                                commentSectionRefs[system.id] =
+                                    el as InstanceType<
+                                        typeof ClientReportCommentsSection
+                                    > | null;
+                            }
+                        "
+                        :system-id="system.id"
+                        :report-item-id="system.item.id"
+                        :comments="system.item.comments"
+                        :is-open="Boolean(repliesOpenByBlock[system.id])"
+                        :is-composing="Boolean(composingByBlock[system.id])"
+                        :is-submitting="
+                            Boolean(isSubmittingComment[system.item.id])
+                        "
+                        :can-edit="Boolean(commentUpdateUrlGenerator)"
+                        :unread-count="getUnreadCountForSystem(system)"
+                        :feedback-message="
+                            commentFeedbackByBlock[system.id] ?? ''
+                        "
+                        @toggle-open="toggleReplies(system)"
+                        @toggle-compose="toggleCompose(system)"
+                        @cancel-compose="cancelCompose(system)"
+                        @submit-comment="(body) => publishComment(system, body)"
+                        @update-comment="
+                            (commentId, body) =>
+                                updateComment(system, commentId, body)
+                        "
+                    />
                 </section>
             </div>
         </div>

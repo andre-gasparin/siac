@@ -8,7 +8,12 @@ import type {
     ReportRecipientItem,
 } from '@/features/reports/components/ReportRecipientsModal.vue';
 import { useReportDeliverySync } from '@/features/reports/composables/useReportDeliverySync';
+import {
+    store as storePreviewComment,
+    update as updatePreviewComment,
+} from '@/routes/reports/preview/comments';
 import { notify as notifyPreviewInteractions } from '@/routes/reports/preview/interactions';
+import { chart as previewSystemChart } from '@/routes/reports/systems';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
 import type { Team } from '@/shared/types';
 
@@ -19,7 +24,13 @@ interface ReportComment {
     is_consucal: boolean;
     is_own?: boolean;
     created_at: string;
+    updated_at?: string | null;
     notified_at?: string | null;
+    history?: Array<{
+        id: number;
+        body: string;
+        created_at: string | null;
+    }>;
 }
 
 interface ReportItem {
@@ -109,7 +120,18 @@ useReportDeliverySync({
 });
 
 function getCommentSubmitUrl(): string {
-    return `/${props.currentTeam.slug}/relatorios/${props.report.id}/preview/comentarios`;
+    return storePreviewComment.url({
+        current_team: props.currentTeam.slug,
+        report: props.report.id,
+    });
+}
+
+function getCommentUpdateUrl(commentId: number): string {
+    return updatePreviewComment.url({
+        current_team: props.currentTeam.slug,
+        report: props.report.id,
+        comment: commentId,
+    });
 }
 
 function getChartUrl(
@@ -117,7 +139,14 @@ function getChartUrl(
     parameterId: number,
     type: 'line' | 'bar',
 ): string {
-    return `/${props.currentTeam.slug}/relatorios/${props.report.id}/sistemas/${systemId}/grafico?parameter_id=${parameterId}&type=${type}`;
+    return previewSystemChart.url(
+        {
+            current_team: props.currentTeam.slug,
+            report: props.report.id,
+            system: systemId,
+        },
+        { query: { parameter_id: parameterId, type } },
+    );
 }
 </script>
 
@@ -137,6 +166,7 @@ function getChartUrl(
             :current-team="currentTeam"
             :is-preview="true"
             :comment-submit-url-generator="getCommentSubmitUrl"
+            :comment-update-url-generator="getCommentUpdateUrl"
             :notify-interactions-url="
                 notifyPreviewInteractions.url({
                     current_team: currentTeam.slug,

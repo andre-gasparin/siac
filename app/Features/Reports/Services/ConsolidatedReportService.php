@@ -10,6 +10,7 @@ use App\Models\ParameterValue;
 use App\Models\Report;
 use App\Models\ReportActivity;
 use App\Models\ReportComment;
+use App\Models\ReportCommentRevision;
 use App\Models\ReportItem;
 use App\Models\ReportItemRevision;
 use App\Models\ReportRecipient;
@@ -164,6 +165,20 @@ class ConsolidatedReportService
     public function scopedReport(Team $team, int $reportId): Report
     {
         return Report::query()->whereBelongsTo($team)->whereKey($reportId)->firstOrFail();
+    }
+
+    public function delete(Team $team, Report $report, User $user): void
+    {
+        abort_unless($report->team_id === $team->id, 404);
+
+        DB::transaction(function () use ($report, $user): void {
+            $this->record($report, 'report.deleted', $user, metadata: [
+                'title' => $report->title,
+                'date_reference' => $report->date_reference?->format('Y-m-d'),
+            ]);
+
+            $report->delete();
+        });
     }
 
     /**
@@ -568,13 +583,14 @@ class ConsolidatedReportService
 
                     $item->update($updates);
                 } else {
-                    $children = ReportItem::query()
-                        ->whereBelongsTo($report)
-                        ->where('parent_report_item_id', $item->id)
-                        ->orderBy('sort_order')
-                        ->orderBy('id')
-                        ->lockForUpdate()
-                        ->get();
+                    $children = $this->sortReportItemsBySystemOrder(
+                        ReportItem::query()
+                            ->whereBelongsTo($report)
+                            ->where('parent_report_item_id', $item->id)
+                            ->with('monitoredSystem:id,name,sort_order')
+                            ->lockForUpdate()
+                            ->get(),
+                    );
 
                     if ($children->isNotEmpty()) {
                         /** @var ReportItem $newParent */
@@ -620,14 +636,19 @@ class ConsolidatedReportService
         });
     }
 
-    private function hasMeaningfulItemContent(ReportItem $item): bool
+    public function hasMeaningfulHtml(?string $html): bool
     {
-        $comment = (string) ($item->comment ?? '');
-        $plain = trim(html_entity_decode(strip_tags($comment), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $content = (string) ($html ?? '');
+        $plain = trim(html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 
         return $plain !== ''
-            || str_contains($comment, 'data-report-chart')
-            || str_contains($comment, '<img');
+            || str_contains($content, 'data-report-chart')
+            || str_contains($content, '<img');
+    }
+
+    private function hasMeaningfulItemContent(ReportItem $item): bool
+    {
+        return $this->hasMeaningfulHtml($item->comment);
     }
 
     private function mergeGroupContentOnAttach(
@@ -843,12 +864,18 @@ class ConsolidatedReportService
             ->first();
 
         if ($item) {
-            $childSystemIds = ReportItem::query()
-                ->whereBelongsTo($report)
-                ->where('parent_report_item_id', $item->id)
-                ->whereNotNull('monitored_system_id')
+            $childItems = $this->sortReportItemsBySystemOrder(
+                ReportItem::query()
+                    ->whereBelongsTo($report)
+                    ->where('parent_report_item_id', $item->id)
+                    ->whereNotNull('monitored_system_id')
+                    ->with('monitoredSystem:id,name,sort_order')
+                    ->get(),
+            );
+
+            $childSystemIds = $childItems
                 ->pluck('monitored_system_id')
-                ->map(fn ($id) => (int) $id)
+                ->map(fn ($id): int => (int) $id)
                 ->all();
 
             if ($childSystemIds !== []) {
@@ -857,6 +884,35 @@ class ConsolidatedReportService
         }
 
         return $systemIds;
+    }
+
+    /**
+     * Sort report items by their monitored system's current sort_order, then name, then item id.
+     *
+     * @param  Collection<int, ReportItem>  $items
+     * @return Collection<int, ReportItem>
+     */
+    private function sortReportItemsBySystemOrder(Collection $items): Collection
+    {
+        return $items->sort(function (ReportItem $left, ReportItem $right): int {
+            $leftOrder = $left->monitoredSystem?->sort_order ?? $left->sort_order;
+            $rightOrder = $right->monitoredSystem?->sort_order ?? $right->sort_order;
+
+            if ($leftOrder !== $rightOrder) {
+                return $leftOrder <=> $rightOrder;
+            }
+
+            $nameComparison = strnatcasecmp(
+                (string) ($left->monitoredSystem?->name ?? ''),
+                (string) ($right->monitoredSystem?->name ?? ''),
+            );
+
+            if ($nameComparison !== 0) {
+                return $nameComparison;
+            }
+
+            return $left->id <=> $right->id;
+        })->values();
     }
 
     /**
@@ -1196,6 +1252,7 @@ class ConsolidatedReportService
         $recipient = ReportRecipient::query()
             ->where('token_hash', hash('sha256', $token))
             ->whereNull('revoked_at')
+            ->whereHas('report')
             ->with(['report.team'])
             ->firstOrFail();
 
@@ -1249,24 +1306,27 @@ class ConsolidatedReportService
         ?User $currentUser = null,
         bool $isPreview = false,
     ): array {
-        $items = ReportItem::query()
-            ->whereBelongsTo($report)
-            ->where('show_data_results', true)
-            ->whereNull('parent_report_item_id')
-            ->with([
-                'monitoredSystem:id,team_id,name,sort_order',
-                'childReportItems.monitoredSystem:id,team_id,name',
-                'comments' => fn ($query) => $query->with(['user:id,name,is_admin', 'recipient:id,name,email'])->oldest(),
-            ])
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->get();
+        $items = $this->sortReportItemsBySystemOrder(
+            ReportItem::query()
+                ->whereBelongsTo($report)
+                ->where('show_data_results', true)
+                ->whereNull('parent_report_item_id')
+                ->with([
+                    'monitoredSystem:id,team_id,name,sort_order',
+                    'childReportItems.monitoredSystem:id,team_id,name,sort_order',
+                    'comments' => fn ($query) => $query
+                        ->with([
+                            'user:id,name,is_admin',
+                            'recipient:id,name,email',
+                            'revisions' => fn ($revisionQuery) => $revisionQuery->oldest('id'),
+                        ])
+                        ->oldest(),
+                ])
+                ->get()
+                ->filter(fn (ReportItem $item): bool => $this->hasMeaningfulItemContent($item) || ! empty($item->metadata['legacy_id'])),
+        );
 
         $dataBySystem = $items->mapWithKeys(function (ReportItem $item) use ($team, $report): array {
-            if ($item->hide_data) {
-                return [];
-            }
-
             $system = $item->monitoredSystem;
 
             return $system ? [$system->id => $this->dailyDataForSystem($team, $report, $system)] : [];
@@ -1319,15 +1379,16 @@ class ConsolidatedReportService
             'recipients' => $recipients,
             'dataBySystem' => $dataBySystem,
             'systems' => $items->map(function (ReportItem $item) use ($team, $currentRecipient, $currentUser): array {
+                $orderedChildren = $this->sortReportItemsBySystemOrder($item->childReportItems);
                 $combinedTitle = $this->formatCombinedSystemTitle(
                     $item->monitoredSystem?->name ?? 'Sistema',
-                    $item->childReportItems,
+                    $orderedChildren,
                 );
 
                 return [
                     'id' => $item->monitored_system_id,
                     'name' => $combinedTitle,
-                    'sort_order' => $item->sort_order,
+                    'sort_order' => $item->monitoredSystem?->sort_order ?? $item->sort_order,
                     'item' => [
                         'id' => $item->id,
                         'show_data_results' => $item->show_data_results,
@@ -1348,6 +1409,12 @@ class ConsolidatedReportService
                                 : ($currentUser !== null && $comment->user_id === $currentUser->id),
                             'notified_at' => $comment->notified_at?->toIso8601String(),
                             'created_at' => $comment->created_at?->toIso8601String(),
+                            'updated_at' => $comment->updated_at?->toIso8601String(),
+                            'history' => $comment->revisions->map(fn (ReportCommentRevision $revision): array => [
+                                'id' => $revision->id,
+                                'body' => $revision->body,
+                                'created_at' => ($revision->previous_created_at ?? $revision->created_at)?->toIso8601String(),
+                            ])->all(),
                         ])->all(),
                     ],
                 ];
@@ -1611,6 +1678,78 @@ class ConsolidatedReportService
         $this->record($report, 'comment.created', $user, $item, metadata: ['comment_id' => $comment->id]);
 
         return $comment;
+    }
+
+    public function updateComment(
+        Team $team,
+        Report $report,
+        User $user,
+        ReportComment $comment,
+        string $body,
+    ): ReportComment {
+        abort_unless($comment->team_id === $team->id && $comment->report_id === $report->id, 404);
+        abort_unless($comment->user_id !== null && $comment->user_id === $user->id, 403);
+
+        return $this->applyCommentUpdate($report, $comment, $body, user: $user);
+    }
+
+    public function updatePublicComment(
+        ReportRecipient $recipient,
+        ReportComment $comment,
+        string $body,
+    ): ReportComment {
+        abort_unless(
+            $comment->team_id === $recipient->team_id && $comment->report_id === $recipient->report_id,
+            404,
+        );
+        abort_unless(
+            $comment->report_recipient_id !== null && $comment->report_recipient_id === $recipient->id,
+            403,
+        );
+
+        return $this->applyCommentUpdate($recipient->report, $comment, $body, recipient: $recipient);
+    }
+
+    private function applyCommentUpdate(
+        Report $report,
+        ReportComment $comment,
+        string $body,
+        ?User $user = null,
+        ?ReportRecipient $recipient = null,
+    ): ReportComment {
+        $trimmed = trim($body);
+
+        if ($trimmed === $comment->body) {
+            return $comment;
+        }
+
+        return DB::transaction(function () use ($report, $comment, $trimmed, $user, $recipient): ReportComment {
+            ReportCommentRevision::query()->create([
+                'report_comment_id' => $comment->id,
+                'edited_by_user_id' => $user?->id,
+                'edited_by_recipient_id' => $recipient?->id,
+                'body' => $comment->body,
+                'previous_created_at' => $comment->updated_at ?? $comment->created_at,
+            ]);
+
+            $comment->update([
+                'body' => $trimmed,
+                'notified_at' => null,
+            ]);
+
+            $comment->loadMissing('reportItem');
+
+            $this->record(
+                $report,
+                'comment.updated',
+                user: $user,
+                item: $comment->reportItem,
+                recipient: $recipient,
+                metadata: ['comment_id' => $comment->id],
+            );
+
+            return $comment->refresh();
+        });
     }
 
     public function isPubliclyVisible(ReportItem $item): bool

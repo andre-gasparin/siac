@@ -71,8 +71,8 @@ test('report preview keeps header sticky and automatically collapses and expands
     $page = visit(route('reports.preview', [$team, $report]))
         ->on()
         ->desktop()
-        ->assertSee('Relatório Diário 04/08/2026')
-        ->assertSee('Em Elaboração')
+        ->assertSee('Relatório de Controle Químico')
+        ->assertSee('Em elaboração')
         ->assertAriaAttribute($toggle, 'expanded', 'true')
         ->assertSeeIn($toggle, 'Recolher')
         ->assertVisible($content);

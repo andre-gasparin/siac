@@ -2,7 +2,10 @@
 import { Head } from '@inertiajs/vue3';
 import ClientReportContent from '@/features/reports/components/ClientReportContent.vue';
 import { show as publicChart } from '@/routes/reports/public/charts';
-import { store as storePublicComment } from '@/routes/reports/public/comments';
+import {
+    store as storePublicComment,
+    update as updatePublicComment,
+} from '@/routes/reports/public/comments';
 import { notify as notifyPublicInteractions } from '@/routes/reports/public/interactions';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
 
@@ -13,7 +16,13 @@ interface ReportComment {
     is_consucal: boolean;
     is_own?: boolean;
     created_at: string;
+    updated_at?: string | null;
     notified_at?: string | null;
+    history?: Array<{
+        id: number;
+        body: string;
+        created_at: string | null;
+    }>;
 }
 
 interface ReportItem {
@@ -86,6 +95,10 @@ function getCommentSubmitUrl(): string {
     return storePublicComment.url(token);
 }
 
+function getCommentUpdateUrl(commentId: number): string {
+    return updatePublicComment.url({ token, comment: commentId });
+}
+
 function getChartUrl(
     systemId: number,
     parameterId: number,
@@ -113,6 +126,7 @@ function getChartUrl(
             :recipient="recipient"
             :is-preview="false"
             :comment-submit-url-generator="getCommentSubmitUrl"
+            :comment-update-url-generator="getCommentUpdateUrl"
             :notify-interactions-url="notifyPublicInteractions.url(token)"
             :chart-url-generator="getChartUrl"
         />

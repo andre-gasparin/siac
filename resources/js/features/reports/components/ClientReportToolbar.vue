@@ -11,8 +11,10 @@ import {
     Search,
     SlidersHorizontal,
     Table2,
+    User,
 } from '@lucide/vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import type { ReportCommentRevisionEntry } from '@/features/reports/components/ClientReportCommentsSection.vue';
 import ClientReportSummaryPanel from '@/features/reports/components/ClientReportSummaryPanel.vue';
 import type { SummarySystemRow } from '@/features/reports/components/ClientReportSummaryPanel.vue';
 import {
@@ -40,6 +42,8 @@ export interface CentralCommentEntry {
     isConsucal: boolean;
     body: string;
     createdAt: string;
+    updatedAt?: string | null;
+    history?: ReportCommentRevisionEntry[];
 }
 
 const props = withDefaults(
@@ -53,9 +57,11 @@ const props = withDefaults(
             deviations: number;
         };
         centralComments: CentralCommentEntry[];
+        unreadCommentsCount?: number;
         toolsCollapsed?: boolean;
     }>(),
     {
+        unreadCommentsCount: 0,
         toolsCollapsed: false,
     },
 );
@@ -66,6 +72,7 @@ const emit = defineEmits<{
     setViewMode: [mode: 'all' | 'none' | 'compact'];
     resetPreferences: [];
     navigateSystem: [systemId: number];
+    centralOpened: [];
 }>();
 
 const viewMenuOpen = ref(false);
@@ -109,21 +116,49 @@ const blocksWithCommentsCount = computed(
     () => new Set(props.centralComments.map((c) => c.systemId)).size,
 );
 
+function formatCentralTimestamp(value: string | null | undefined): string {
+    if (!value) {
+        return '—';
+    }
+
+    const parsed = new Date(value);
+
+    if (Number.isNaN(parsed.getTime())) {
+        return formatDateTimeBr(value);
+    }
+
+    const day = String(parsed.getDate()).padStart(2, '0');
+    const month = String(parsed.getMonth() + 1).padStart(2, '0');
+    const year = parsed.getFullYear();
+    const hours = String(parsed.getHours()).padStart(2, '0');
+    const minutes = String(parsed.getMinutes()).padStart(2, '0');
+
+    return `${day}/${month}/${year} · ${hours}h${minutes}`;
+}
+
+function toggleCentral(): void {
+    centralOpen.value = !centralOpen.value;
+
+    if (centralOpen.value) {
+        emit('centralOpened');
+    }
+}
+
 const latestCommentDate = computed(() => {
     if (props.centralComments.length === 0) {
         return null;
     }
 
     const sorted = [...props.centralComments].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
+        (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
     );
 
-    return formatDateTimeBr(sorted[0].createdAt);
+    return formatCentralTimestamp(sorted[0].updatedAt || sorted[0].createdAt);
 });
 
 const orderedCentralComments = computed(() =>
     [...props.centralComments].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
+        (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
     ),
 );
 
@@ -662,7 +697,7 @@ onUnmounted(() => {
                     :aria-expanded="centralOpen"
                     class="flex w-full items-center justify-between gap-3 bg-[var(--report-interaction-bg)] px-3.5 py-2 text-left transition hover:bg-[var(--report-interaction-hover)]"
                     :class="centralOpen ? '' : 'rounded-b-xl'"
-                    @click="centralOpen = !centralOpen"
+                    @click="toggleCentral"
                 >
                     <span class="flex min-w-0 flex-1 items-center gap-2.5">
                         <span
@@ -711,6 +746,13 @@ onUnmounted(() => {
 
                     <span class="flex shrink-0 items-center gap-2">
                         <span
+                            v-if="unreadCommentsCount > 0"
+                            data-test="central-comments-unread-badge"
+                            class="rounded-full bg-[#e0ebe0] px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-[#4d6956] dark:bg-[#34463a] dark:text-[#c5d9c8]"
+                        >
+                            {{ unreadCommentsCount }} novo(s)
+                        </span>
+                        <span
                             class="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--report-interaction-count)] px-2 py-0.5 text-[11px] font-bold text-[var(--report-interaction-count-ink)]"
                         >
                             {{ centralComments.length }}
@@ -739,25 +781,107 @@ onUnmounted(() => {
                         class="rounded-lg border border-[var(--report-interaction-border)] bg-[var(--report-interaction-bg)] p-3 text-xs"
                     >
                         <div
-                            class="mb-1 flex flex-wrap items-center justify-between gap-2"
+                            class="mb-2 font-bold text-[var(--report-interaction-ink)]"
                         >
-                            <span class="font-bold text-primary">
-                                {{ comment.systemName }}
-                            </span>
-                            <span class="text-[11px] text-muted-foreground">
-                                {{ formatDateTimeBr(comment.createdAt) }}
-                            </span>
+                            {{ comment.systemName }}
                         </div>
-                        <div class="mb-1 text-[11px] text-muted-foreground">
-                            <strong class="text-foreground">{{
-                                comment.author
-                            }}</strong>
-                            ·
-                            {{ comment.isConsucal ? 'Consucal' : 'Cliente' }}
+
+                        <div class="flex items-start gap-2.5">
+                            <div
+                                class="flex size-[35px] shrink-0 items-center justify-center rounded-full"
+                                :class="
+                                    comment.isConsucal
+                                        ? 'bg-[#e0e8f0] text-[#426982] dark:bg-[#344552] dark:text-[#bed5e8]'
+                                        : 'bg-[#dde8df] text-[#526c5c] dark:bg-[#35433b] dark:text-[#b7cbbd]'
+                                "
+                                :title="comment.author"
+                                aria-hidden="true"
+                            >
+                                <User class="size-[18px]" />
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div
+                                    class="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                >
+                                    <div
+                                        class="flex flex-wrap items-baseline gap-1.5"
+                                    >
+                                        <strong
+                                            class="font-semibold text-foreground"
+                                        >
+                                            {{ comment.author }}
+                                        </strong>
+                                        <span
+                                            class="font-normal text-muted-foreground"
+                                        >
+                                            {{
+                                                comment.isConsucal
+                                                    ? 'Consucal'
+                                                    : 'Cliente'
+                                            }}
+                                        </span>
+                                    </div>
+                                    <time
+                                        class="text-[11px] text-muted-foreground"
+                                    >
+                                        {{
+                                            formatCentralTimestamp(
+                                                comment.history?.length
+                                                    ? (comment.updatedAt ??
+                                                          comment.createdAt)
+                                                    : comment.createdAt,
+                                            )
+                                        }}
+                                    </time>
+                                </div>
+
+                                <p
+                                    class="mt-1 break-words whitespace-pre-wrap text-foreground/90"
+                                >
+                                    {{ comment.body }}
+                                </p>
+
+                                <details
+                                    v-if="
+                                        comment.history &&
+                                        comment.history.length > 0
+                                    "
+                                    class="mt-2 text-[11px] text-muted-foreground"
+                                >
+                                    <summary
+                                        class="cursor-pointer font-medium select-none hover:text-foreground"
+                                    >
+                                        Editado · histórico ({{
+                                            comment.history.length
+                                        }})
+                                    </summary>
+                                    <div class="mt-1.5 space-y-1.5">
+                                        <div
+                                            v-for="revision in comment.history"
+                                            :key="revision.id"
+                                            class="border-l border-border pl-2.5"
+                                        >
+                                            <small
+                                                class="block text-[10.5px] text-muted-foreground"
+                                            >
+                                                {{
+                                                    formatCentralTimestamp(
+                                                        revision.created_at,
+                                                    )
+                                                }}
+                                            </small>
+                                            <p
+                                                class="mt-0.5 break-words whitespace-pre-wrap text-foreground/80"
+                                            >
+                                                {{ revision.body }}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </details>
+                            </div>
                         </div>
-                        <p class="whitespace-pre-wrap text-foreground/90">
-                            {{ comment.body }}
-                        </p>
+
                         <div class="mt-2 text-right">
                             <button
                                 type="button"

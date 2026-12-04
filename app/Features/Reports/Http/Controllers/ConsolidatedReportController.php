@@ -6,6 +6,7 @@ use App\Features\Reports\Services\ConsolidatedReportService;
 use App\Features\Reports\Services\ReportDeliveryService;
 use App\Http\Controllers\Controller;
 use App\Models\Report;
+use App\Models\ReportComment;
 use App\Models\Team;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -58,6 +59,20 @@ class ConsolidatedReportController extends Controller
         ]);
     }
 
+    public function destroy(
+        Request $request,
+        Team $current_team,
+        Report $report,
+        ConsolidatedReportService $reports,
+    ): RedirectResponse {
+        abort_unless((bool) $request->user()?->is_admin, 403);
+        $report = $reports->scopedReport($current_team, $report->id);
+
+        $reports->delete($current_team, $report, $request->user());
+
+        return back()->with('success', 'Relatório excluído.');
+    }
+
     public function preview(
         Request $request,
         Team $current_team,
@@ -96,6 +111,31 @@ class ConsolidatedReportController extends Controller
         );
 
         return back()->with('success', 'Comentário publicado.');
+    }
+
+    public function updatePreviewComment(
+        Request $request,
+        Team $current_team,
+        Report $report,
+        ReportComment $comment,
+        ConsolidatedReportService $reports,
+    ): RedirectResponse {
+        abort_unless((bool) $request->user()?->is_admin, 403);
+        $report = $reports->scopedReport($current_team, $report->id);
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:5000', 'not_regex:/^\s*$/'],
+        ]);
+
+        $reports->updateComment(
+            $current_team,
+            $report,
+            $request->user(),
+            $comment,
+            $validated['body'],
+        );
+
+        return back()->with('success', 'Comentário atualizado.');
     }
 
     public function previewNotifyInteractions(
