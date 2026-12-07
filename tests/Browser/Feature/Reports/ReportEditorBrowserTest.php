@@ -135,33 +135,18 @@ test('report show page supports card header status borders, sidebar dots, report
 
     $page = visit(route('reports.show', [$team, $report]))
         ->assertSee('Sistema Teste')
+        ->assertDontSee('Layout dos Blocos')
+        ->assertDontSee('Sistemas em sequência')
         ->assertNotPresent('[data-test="system-status-indicator"]')
         ->assertPresent("[data-nav-system-id='{$system->id}'] .rounded-full")
         ->assertSeeIn('[data-test="system-data-count"]', '1 dado')
-        ->assertNotPresent('[data-test="system-block-actions"]')
-        ->assertNotPresent('[data-test="toggle-hide-data-slider"]');
-
-    // Initial state: red left border + red "Pendente" badge in systems combo
-    expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-red-500');
-
-    $page->click('[data-test="systems-popover-trigger"]')
-        ->assertPresent('[data-test="systems-popover"]')
-        ->assertSeeIn("[data-test='systems-popover-status-{$system->id}']", 'Pendente');
-
-    expect($page->attribute("[data-test='systems-popover-status-{$system->id}']", 'data-status'))->toBe('disabled')
-        ->and($page->attribute("[data-test='systems-popover-status-{$system->id}']", 'class'))->toContain('bg-red-500/15');
-
-    $page->click('[data-test="systems-popover-trigger"]')
-        ->assertNotPresent('[data-test="systems-popover"]');
-
-    // Opening card header enables and opens editor, yellow left border + block actions visible + amber "Em avaliação" badge in systems combo
-    $page->click("[data-report-system-id='{$system->id}'] > header")
         ->assertPresent('[data-test="save-report"]')
         ->assertPresent('[data-test="system-block-actions"]')
         ->assertAttribute('[data-test="toggle-hide-data-slider"]', 'aria-checked', 'true')
         ->assertSee('Flutuar')
         ->assertNotPresent('[data-test="floating-editor-header"]');
 
+    // In lateral mode, an unsaved system opens directly in editing state: amber left border + amber "Em avaliação" badge
     expect($page->attribute("[data-report-system-id='{$system->id}'] > header", 'class'))->toContain('border-l-amber-500')
         ->and(ReportItem::query()->where('report_id', $report->id)->where('show_data_results', true)->exists())->toBeFalse();
 
@@ -451,18 +436,19 @@ test('report show hides editor after save or save and advance, shows preview wit
         ->assertPresent("[data-report-system-id='{$savedSystem->id}'] [data-test='edit-system-comment']")
         ->assertSeeIn("[data-report-system-id='{$savedSystem->id}'] [data-test='system-comment-preview']", 'atualizado');
 
-    // Clicking the title of a new system opens the editor directly
-    $page->click("[data-report-system-id='{$newSystem->id}'] > header")
+    // Selecting a new system in lateral navigation opens the editor directly
+    $page->click("[data-nav-system-id='{$newSystem->id}']")
         ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='save-report']")
         ->assertNotPresent("[data-report-system-id='{$newSystem->id}'] [data-test='edit-system-comment']")
         ->click("[data-report-system-id='{$newSystem->id}'] [data-test='report-editor-content']")
         ->type("[data-report-system-id='{$newSystem->id}'] [data-test='report-editor-content']", 'Novo comentário salvo')
         ->click("[data-report-system-id='{$newSystem->id}'] [data-test='save-and-advance-report']")
+        ->assertPresent("[data-report-system-id='{$nextNewSystem->id}'] [data-test='save-report']")
+        ->click("[data-nav-system-id='{$newSystem->id}']")
         ->assertNotPresent("[data-report-system-id='{$newSystem->id}'] [data-test='save-report']")
         ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='system-comment-preview']")
         ->assertPresent("[data-report-system-id='{$newSystem->id}'] [data-test='edit-system-comment']")
         ->assertSeeIn("[data-report-system-id='{$newSystem->id}'] [data-test='system-comment-preview']", 'Novo comentário salvo')
-        ->assertPresent("[data-report-system-id='{$nextNewSystem->id}'] [data-test='save-report']")
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 });
@@ -625,16 +611,13 @@ test('inline grouping hides base system from removal, omits sistema label, stays
     $page = visit(route('reports.show', [$team, $report]))
         ->assertSee('Sistema Base C');
 
-    // Scroll to the base system at the bottom and open inline grouping
-    $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"]').scrollIntoView({ behavior: 'instant', block: 'start' })");
-
-    $page->click("[data-report-system-id='{$systemBase->id}'] [data-test='toggle-inline-group']")
+    // Select the base system in lateral navigation and open inline grouping
+    $page->click("[data-nav-system-id='{$systemBase->id}']")
+        ->click("[data-report-system-id='{$systemBase->id}'] [data-test='toggle-inline-group']")
         ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
         ->assertDontSeeIn("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']", 'Sistema:');
 
-    $topBeforeGroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
-
-    // Group Sistema Superior A (above base) into Sistema Base C
+    // Group Sistema Superior A into Sistema Base C
     $page->select("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-target-select']", (string) $systemTopA->id)
         ->click("[data-report-system-id='{$systemBase->id}'] [data-test='confirm-inline-group']")
         ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
@@ -647,19 +630,13 @@ test('inline grouping hides base system from removal, omits sistema label, stays
     $ungroupButtons = $page->script("() => Array.from(document.querySelectorAll('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"ungroup-member-button\"]')).map((el) => el.textContent.trim())");
     expect($ungroupButtons)->toBe(['Sistema Superior A']);
 
-    $topAfterGroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
-    expect(abs($topAfterGroup - $topBeforeGroup))->toBeLessThan(40);
-
-    // Ungroup Sistema Superior A (reinserted above base) — panel stays open and scroll remains anchored
+    // Ungroup Sistema Superior A — panel stays open and system returns to lateral navigation
     $page->click("[data-report-system-id='{$systemBase->id}'] [data-test='ungroup-member-button']")
         ->assertPresent("[data-report-system-id='{$systemBase->id}'] [data-test='inline-group-picker']")
-        ->assertPresent("[data-report-system-id='{$systemTopA->id}']");
+        ->assertPresent("[data-nav-system-id='{$systemTopA->id}']");
 
     $remainingUngroupButtons = $page->script("() => document.querySelectorAll('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"ungroup-member-button\"]').length");
     expect($remainingUngroupButtons)->toBe(0);
-
-    $topAfterUngroup = $page->script("() => document.querySelector('[data-report-system-id=\"{$systemBase->id}\"] [data-test=\"inline-group-picker\"]').getBoundingClientRect().top");
-    expect(abs($topAfterUngroup - $topBeforeGroup))->toBeLessThan(40);
 
     $page->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
@@ -731,7 +708,7 @@ test('changing report date in header reopens target report cleanly without leaki
         ->assertSee('Referência: 06/08/2026')
         ->assertDontSee('Texto não salvo do dia 05/08')
         ->assertDontSee('Comentário salvo do dia 05/08')
-        ->assertNotPresent('[data-test="report-editor-content"]')
+        ->assertPresent('[data-test="report-editor-content"]')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 
@@ -741,4 +718,115 @@ test('changing report date in header reopens target report cleanly without leaki
         ->firstOrFail();
 
     $page->assertUrlIs(route('reports.show', [$team, $reportC]));
+});
+
+test('lateral navigation hides layout switcher, prompts popover with save or discard on unsaved system switch, and keeps consistent line-height', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $systemA = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Alfa',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    $systemB = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Beta',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertDontSee('Layout dos Blocos')
+        ->assertDontSee('Sistemas em sequência')
+        ->assertPresent("[data-report-system-id='{$systemA->id}'] [data-test='report-editor-content']");
+
+    // Without unsaved edits, switching systems happens directly without popover
+    $page->click("[data-nav-system-id='{$systemB->id}']")
+        ->assertNotPresent('[data-test="unsaved-switch-popover"]')
+        ->assertPresent("[data-report-system-id='{$systemB->id}'] [data-test='report-editor-content']")
+        ->click("[data-nav-system-id='{$systemA->id}']")
+        ->assertPresent("[data-report-system-id='{$systemA->id}'] [data-test='report-editor-content']");
+
+    // Check editor line-height is increased (~1.75)
+    $editorMetrics = $page->script(<<<'JS'
+        () => {
+            const el = document.querySelector('[data-test="report-editor-content"]');
+            if (!el) return null;
+            const style = window.getComputedStyle(el);
+            return {
+                fontSize: parseFloat(style.fontSize),
+                lineHeight: parseFloat(style.lineHeight),
+            };
+        }
+    JS);
+
+    expect($editorMetrics)->not->toBeNull()
+        ->and($editorMetrics['lineHeight'] / $editorMetrics['fontSize'])->toBeGreaterThanOrEqual(1.7);
+
+    // Type unsaved text and attempt to switch -> popover appears; choosing Discard switches without saving
+    $page->click('[data-test="report-editor-content"]')
+        ->type('[data-test="report-editor-content"]', 'Rascunho descartado')
+        ->click("[data-nav-system-id='{$systemB->id}']")
+        ->assertPresent('[data-test="unsaved-switch-popover"]')
+        ->assertSeeIn('[data-test="unsaved-switch-popover"]', 'Conteúdo não salvo')
+        ->click('[data-test="unsaved-switch-discard"]')
+        ->assertNotPresent('[data-test="unsaved-switch-popover"]')
+        ->assertPresent("[data-report-system-id='{$systemB->id}'] [data-test='report-editor-content']");
+
+    expect(ReportItem::query()->where('report_id', $report->id)->where('monitored_system_id', $systemA->id)->exists())->toBeFalse();
+
+    // Type unsaved text in System B and click Anterior -> popover appears; choosing Save and switch persists and switches
+    $page->click('[data-test="report-editor-content"]')
+        ->type('[data-test="report-editor-content"]', 'Conteúdo salvo antes de trocar')
+        ->click('[data-test="lateral-prev-system"]')
+        ->assertPresent('[data-test="unsaved-switch-popover"]')
+        ->click('[data-test="unsaved-switch-save"]')
+        ->assertNotPresent('[data-test="unsaved-switch-popover"]')
+        ->assertPresent("[data-report-system-id='{$systemA->id}'] [data-test='report-editor-content']");
+
+    expect(
+        ReportItem::query()
+            ->where('report_id', $report->id)
+            ->where('monitored_system_id', $systemB->id)
+            ->first()
+            ?->comment
+    )->toContain('Conteúdo salvo antes de trocar');
+
+    // Navigating back to System B shows preview with equivalent line-height (~1.75)
+    $page->click("[data-nav-system-id='{$systemB->id}']")
+        ->assertPresent("[data-report-system-id='{$systemB->id}'] [data-test='system-comment-preview']")
+        ->assertSeeIn("[data-report-system-id='{$systemB->id}'] [data-test='system-comment-preview']", 'Conteúdo salvo antes de trocar');
+
+    $previewMetrics = $page->script(<<<'JS'
+        () => {
+            const el = document.querySelector('[data-test="system-comment-preview"] .report-rich-text');
+            if (!el) return null;
+            const style = window.getComputedStyle(el);
+            return {
+                fontSize: parseFloat(style.fontSize),
+                lineHeight: parseFloat(style.lineHeight),
+            };
+        }
+    JS);
+
+    expect($previewMetrics)->not->toBeNull()
+        ->and($previewMetrics['lineHeight'] / $previewMetrics['fontSize'])->toBeGreaterThanOrEqual(1.7)
+        ->and(abs($previewMetrics['lineHeight'] - $editorMetrics['lineHeight']))->toBeLessThan(0.5);
+
+    $page->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
 });

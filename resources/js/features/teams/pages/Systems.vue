@@ -1,66 +1,31 @@
 <script setup lang="ts">
-import { Head, useForm, setLayoutProps } from '@inertiajs/vue3';
+import { Head, setLayoutProps, useForm } from '@inertiajs/vue3';
 import {
-    AlertTriangle,
     ChevronDown,
     GripVertical,
     Loader2,
+    Plus,
     Save,
     Sliders,
+    Trash2,
 } from '@lucide/vue';
 import { nextTick, ref } from 'vue';
+import SystemParametersTable from '@/features/teams/components/SystemParametersTable.vue';
+import type {
+    ParameterFormItem,
+    SystemData,
+    SystemFormItem,
+} from '@/features/teams/types/systems';
 import { edit, index } from '@/routes/teams';
 import {
     edit as editSystems,
     update as updateSystems,
 } from '@/routes/teams/systems';
 import Heading from '@/shared/components/Heading.vue';
-import ParameterCategoryBadge from '@/shared/components/ParameterCategoryBadge.vue';
+import { Badge } from '@/shared/components/ui/badge';
 import { Button } from '@/shared/components/ui/button';
 import { Label } from '@/shared/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/shared/components/ui/select';
-import type {
-    ParameterCategory,
-    ParameterCategoryOption,
-} from '@/shared/types';
-
-const NONE_CATEGORY_VALUE = '__none__';
-
-type ParameterData = {
-    id: number;
-    name: string;
-    code: string | null;
-    tag: string | null;
-    category: ParameterCategory | null;
-    unit: string | null;
-    decimals: number;
-    sort_order: number;
-    is_active: boolean;
-    ewma_lambda: number;
-    ewma_level: number;
-    alert_1_min: number | null;
-    alert_1_max: number | null;
-    alert_2_min: number | null;
-    alert_2_max: number | null;
-    alert_3_min: number | null;
-    alert_3_max: number | null;
-    alert_4_min: number | null;
-    alert_4_max: number | null;
-};
-
-type SystemData = {
-    id: number;
-    name: string;
-    is_active: boolean;
-    sort_order: number;
-    parameters: ParameterData[];
-};
+import type { ParameterCategoryOption } from '@/shared/types';
 
 type Props = {
     team: {
@@ -91,12 +56,20 @@ setLayoutProps({
     ],
 });
 
-const sanitizeSystems = (systems: SystemData[]): SystemData[] => {
+let draftSequence = 0;
+
+const sanitizeSystems = (systems: SystemData[]): SystemFormItem[] => {
     return systems.map((sys) => ({
         ...sys,
+        clientKey:
+            sys.id !== null ? `sys-${sys.id}` : `new-sys-${++draftSequence}`,
         is_active: Boolean(sys.is_active),
         parameters: sys.parameters.map((param) => ({
             ...param,
+            clientKey:
+                param.id !== null
+                    ? `param-${param.id}`
+                    : `new-param-${++draftSequence}`,
             category: param.category ?? null,
             is_active: Boolean(param.is_active),
             ewma_lambda: param.ewma_lambda ?? 0.2,
@@ -105,60 +78,147 @@ const sanitizeSystems = (systems: SystemData[]): SystemData[] => {
     }));
 };
 
-// Setup form with cloned data
 const form = useForm({
     systems: sanitizeSystems(
         JSON.parse(JSON.stringify(props.monitoredSystems)),
     ),
 });
 
-// Accordion open/close state
-const expandedSystems = ref<number[]>([]);
-const loadingSystemId = ref<number | null>(null);
+const systemsListRef = ref<HTMLElement | null>(null);
+const expandedSystems = ref<string[]>([]);
+const loadingSystemKey = ref<string | null>(null);
+const expandedAlerts = ref<string[]>([]);
 
-const toggleSystem = async (id: number) => {
-    if (loadingSystemId.value === id) {
+const nextSortOrder = (items: { sort_order: number }[]): number => {
+    if (items.length === 0) {
+        return 1;
+    }
+
+    return Math.max(0, ...items.map((item) => item.sort_order)) + 1;
+};
+
+const addSystem = async () => {
+    const clientKey = `new-sys-${++draftSequence}`;
+
+    form.systems.push({
+        id: null,
+        clientKey,
+        name: '',
+        is_active: true,
+        sort_order: nextSortOrder(form.systems),
+        parameters: [],
+    });
+
+    if (!expandedSystems.value.includes(clientKey)) {
+        expandedSystems.value.push(clientKey);
+    }
+
+    await nextTick();
+    const input = systemsListRef.value?.querySelector<HTMLInputElement>(
+        `[data-system-name-input="${clientKey}"]`,
+    );
+    input?.focus();
+    input?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+};
+
+const removeDraftSystem = (sysIndex: number) => {
+    const system = form.systems[sysIndex];
+
+    if (!system || system.id !== null) {
         return;
     }
 
-    if (expandedSystems.value.includes(id)) {
+    const removedParamKeys = new Set(
+        system.parameters.map((param) => param.clientKey),
+    );
+    expandedSystems.value = expandedSystems.value.filter(
+        (key) => key !== system.clientKey,
+    );
+    expandedAlerts.value = expandedAlerts.value.filter(
+        (key) => !removedParamKeys.has(key),
+    );
+    form.systems.splice(sysIndex, 1);
+};
+
+const addParameter = (system: SystemFormItem) => {
+    const newParameter: ParameterFormItem = {
+        id: null,
+        clientKey: `new-param-${++draftSequence}`,
+        name: '',
+        code: null,
+        tag: null,
+        category: null,
+        unit: null,
+        decimals: 2,
+        sort_order: nextSortOrder(system.parameters),
+        is_active: true,
+        ewma_lambda: 0.2,
+        ewma_level: 3,
+        alert_1_min: null,
+        alert_1_max: null,
+        alert_2_min: null,
+        alert_2_max: null,
+        alert_3_min: null,
+        alert_3_max: null,
+        alert_4_min: null,
+        alert_4_max: null,
+    };
+
+    system.parameters.push(newParameter);
+};
+
+const removeDraftParameter = (system: SystemFormItem, paramIndex: number) => {
+    const parameter = system.parameters[paramIndex];
+
+    if (!parameter || parameter.id !== null) {
+        return;
+    }
+
+    expandedAlerts.value = expandedAlerts.value.filter(
+        (key) => key !== parameter.clientKey,
+    );
+    system.parameters.splice(paramIndex, 1);
+};
+
+const toggleSystem = async (clientKey: string) => {
+    if (loadingSystemKey.value === clientKey) {
+        return;
+    }
+
+    if (expandedSystems.value.includes(clientKey)) {
         expandedSystems.value = expandedSystems.value.filter(
-            (sysId) => sysId !== id,
+            (key) => key !== clientKey,
         );
 
         return;
     }
 
-    loadingSystemId.value = id;
+    loadingSystemKey.value = clientKey;
     await nextTick();
 
     requestAnimationFrame(() => {
-        if (!expandedSystems.value.includes(id)) {
-            expandedSystems.value.push(id);
+        if (!expandedSystems.value.includes(clientKey)) {
+            expandedSystems.value.push(clientKey);
         }
 
         nextTick(() => {
-            if (loadingSystemId.value === id) {
-                loadingSystemId.value = null;
+            if (loadingSystemKey.value === clientKey) {
+                loadingSystemKey.value = null;
             }
         });
     });
 };
 
-// Parameter alerts expansion state
-const expandedAlerts = ref<number[]>([]);
-
-const toggleAlerts = (paramId: number) => {
-    if (expandedAlerts.value.includes(paramId)) {
+const toggleAlerts = (paramKey: string) => {
+    if (expandedAlerts.value.includes(paramKey)) {
         expandedAlerts.value = expandedAlerts.value.filter(
-            (id) => id !== paramId,
+            (key) => key !== paramKey,
         );
     } else {
-        expandedAlerts.value.push(paramId);
+        expandedAlerts.value.push(paramKey);
     }
 };
 
-// Drag and drop state & helpers
 type DropPosition = 'before' | 'after';
 
 const DROP_BEFORE_CLASS =
@@ -210,16 +270,16 @@ const dragSystemIndex = ref<number | null>(null);
 const draggedOverSystemIndex = ref<number | null>(null);
 const draggedOverSystemPosition = ref<DropPosition | null>(null);
 
-const onSystemDragStart = (e: DragEvent, index: number) => {
-    dragSystemIndex.value = index;
+const onSystemDragStart = (e: DragEvent, sysIndex: number) => {
+    dragSystemIndex.value = sysIndex;
 
     if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
     }
 };
 
-const onSystemDragOver = (e: DragEvent, index: number) => {
-    if (dragSystemIndex.value === null || dragSystemIndex.value === index) {
+const onSystemDragOver = (e: DragEvent, sysIndex: number) => {
+    if (dragSystemIndex.value === null || dragSystemIndex.value === sysIndex) {
         return;
     }
 
@@ -229,11 +289,11 @@ const onSystemDragOver = (e: DragEvent, index: number) => {
         e.dataTransfer.dropEffect = 'move';
     }
 
-    draggedOverSystemIndex.value = index;
+    draggedOverSystemIndex.value = sysIndex;
     draggedOverSystemPosition.value = resolveDropPosition(
         e,
         dragSystemIndex.value,
-        index,
+        sysIndex,
     );
 };
 
@@ -251,94 +311,18 @@ const onSystemDragEnd = () => {
     draggedOverSystemPosition.value = null;
 };
 
-const onSystemDrop = (index: number) => {
+const onSystemDrop = (sysIndex: number) => {
     const fromIndex = dragSystemIndex.value;
     const position = draggedOverSystemPosition.value;
     onSystemDragEnd();
 
-    if (fromIndex !== null && fromIndex !== index && position) {
-        reorderItems(form.systems, fromIndex, index, position);
+    if (fromIndex !== null && fromIndex !== sysIndex && position) {
+        reorderItems(form.systems, fromIndex, sysIndex, position);
     }
 };
 
-const dragAllowed = ref(false);
-const dragParamIndex = ref<number | null>(null);
-const dragParamSystemId = ref<number | null>(null);
-const draggedOverParamIndex = ref<number | null>(null);
-const draggedOverParamSystemId = ref<number | null>(null);
-const draggedOverParamPosition = ref<DropPosition | null>(null);
-
-const onParamDragStart = (e: DragEvent, systemId: number, index: number) => {
-    dragParamSystemId.value = systemId;
-    dragParamIndex.value = index;
-
-    if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-    }
-};
-
-const onParamDragOver = (e: DragEvent, systemId: number, index: number) => {
-    if (
-        dragParamSystemId.value !== systemId ||
-        dragParamIndex.value === null ||
-        dragParamIndex.value === index
-    ) {
-        return;
-    }
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'move';
-    }
-
-    draggedOverParamSystemId.value = systemId;
-    draggedOverParamIndex.value = index;
-    draggedOverParamPosition.value = resolveDropPosition(
-        e,
-        dragParamIndex.value,
-        index,
-    );
-};
-
-const onParamDragLeave = (e: DragEvent) => {
-    if (!isChildDragTarget(e)) {
-        draggedOverParamIndex.value = null;
-        draggedOverParamSystemId.value = null;
-        draggedOverParamPosition.value = null;
-    }
-};
-
-const onParamDragEnd = () => {
-    dragAllowed.value = false;
-    dragParamIndex.value = null;
-    dragParamSystemId.value = null;
-    draggedOverParamIndex.value = null;
-    draggedOverParamSystemId.value = null;
-    draggedOverParamPosition.value = null;
-};
-
-const onParamDrop = (systemId: number, index: number) => {
-    const fromSystemId = dragParamSystemId.value;
-    const fromIndex = dragParamIndex.value;
-    const position = draggedOverParamPosition.value;
-    onParamDragEnd();
-    const system = form.systems.find((sys) => sys.id === systemId);
-
-    if (
-        system &&
-        fromSystemId === systemId &&
-        fromIndex !== null &&
-        fromIndex !== index &&
-        position
-    ) {
-        reorderItems(system.parameters, fromIndex, index, position);
-    }
-};
-
-const systemCardClass = (systemId: number, sysIndex: number) => [
-    expandedSystems.value.includes(systemId)
+const systemCardClass = (clientKey: string, sysIndex: number) => [
+    expandedSystems.value.includes(clientKey)
         ? 'border-primary/40'
         : 'border-border',
     dragSystemIndex.value === sysIndex ? 'opacity-40' : '',
@@ -352,38 +336,154 @@ const systemCardClass = (systemId: number, sysIndex: number) => [
         : '',
 ];
 
-const isParamDropTarget = (
-    systemId: number,
-    paramIndex: number,
-    pos: DropPosition,
-) =>
-    draggedOverParamSystemId.value === systemId &&
-    draggedOverParamIndex.value === paramIndex &&
-    draggedOverParamPosition.value === pos;
-
-const paramRowClass = (
-    systemId: number,
-    parameterId: number,
-    paramIndex: number,
-) => [
-    dragParamSystemId.value === systemId && dragParamIndex.value === paramIndex
-        ? 'opacity-40'
-        : '',
-    isParamDropTarget(systemId, paramIndex, 'before') ? DROP_BEFORE_CLASS : '',
-    isParamDropTarget(systemId, paramIndex, 'after') &&
-    !expandedAlerts.value.includes(parameterId)
-        ? DROP_AFTER_CLASS
-        : '',
-];
-
 const save = () => {
-    form.put(updateSystems.url(props.team.slug), {
+    const previousSystemIds = new Set(
+        form.systems
+            .map((sys) => sys.id)
+            .filter((id): id is number => id !== null),
+    );
+    const expandedPersistedSystemIds = new Set(
+        form.systems
+            .filter(
+                (sys) =>
+                    sys.id !== null &&
+                    expandedSystems.value.includes(sys.clientKey),
+            )
+            .map((sys) => sys.id as number),
+    );
+    const expandedDraftSystems = form.systems
+        .filter(
+            (sys) =>
+                sys.id === null &&
+                expandedSystems.value.includes(sys.clientKey),
+        )
+        .map((sys) => ({ name: sys.name, sort_order: sys.sort_order }));
+
+    const previousParamIds = new Set(
+        form.systems.flatMap((sys) =>
+            sys.parameters
+                .map((param) => param.id)
+                .filter((id): id is number => id !== null),
+        ),
+    );
+    const expandedPersistedParamIds = new Set(
+        form.systems.flatMap((sys) =>
+            sys.parameters
+                .filter(
+                    (param) =>
+                        param.id !== null &&
+                        expandedAlerts.value.includes(param.clientKey),
+                )
+                .map((param) => param.id as number),
+        ),
+    );
+    const expandedDraftParams = form.systems.flatMap((sys) =>
+        sys.parameters
+            .filter(
+                (param) =>
+                    param.id === null &&
+                    expandedAlerts.value.includes(param.clientKey),
+            )
+            .map((param) => ({
+                name: param.name,
+                sort_order: param.sort_order,
+            })),
+    );
+
+    form.transform((data) => ({
+        systems: data.systems.map((system) => ({
+            id: system.id,
+            name: system.name,
+            is_active: system.is_active,
+            sort_order: system.sort_order,
+            parameters: system.parameters.map((parameter) => ({
+                id: parameter.id,
+                name: parameter.name,
+                code: parameter.code,
+                tag: parameter.tag,
+                category: parameter.category,
+                unit: parameter.unit,
+                decimals: parameter.decimals,
+                sort_order: parameter.sort_order,
+                is_active: parameter.is_active,
+                ewma_lambda: parameter.ewma_lambda,
+                ewma_level: parameter.ewma_level,
+                alert_1_min: parameter.alert_1_min,
+                alert_1_max: parameter.alert_1_max,
+                alert_2_min: parameter.alert_2_min,
+                alert_2_max: parameter.alert_2_max,
+                alert_3_min: parameter.alert_3_min,
+                alert_3_max: parameter.alert_3_max,
+                alert_4_min: parameter.alert_4_min,
+                alert_4_max: parameter.alert_4_max,
+            })),
+        })),
+    })).put(updateSystems.url(props.team.slug), {
         preserveScroll: true,
         onSuccess: () => {
-            // Re-sync form defaults so it's no longer dirty
-            form.defaults({
-                systems: JSON.parse(JSON.stringify(form.systems)),
-            });
+            const freshSystems = sanitizeSystems(
+                JSON.parse(JSON.stringify(props.monitoredSystems)),
+            );
+
+            const remainingDraftSystems = [...expandedDraftSystems];
+            const remainingDraftParams = [...expandedDraftParams];
+
+            expandedSystems.value = freshSystems
+                .filter((sys) => {
+                    if (
+                        sys.id !== null &&
+                        expandedPersistedSystemIds.has(sys.id)
+                    ) {
+                        return true;
+                    }
+
+                    if (sys.id !== null && !previousSystemIds.has(sys.id)) {
+                        const matchIdx = remainingDraftSystems.findIndex(
+                            (draft) =>
+                                draft.name === sys.name &&
+                                draft.sort_order === sys.sort_order,
+                        );
+
+                        if (matchIdx !== -1) {
+                            remainingDraftSystems.splice(matchIdx, 1);
+
+                            return true;
+                        }
+                    }
+
+                    return false;
+                })
+                .map((sys) => sys.clientKey);
+
+            expandedAlerts.value = freshSystems
+                .flatMap((sys) => sys.parameters)
+                .filter((param) => {
+                    if (
+                        param.id !== null &&
+                        expandedPersistedParamIds.has(param.id)
+                    ) {
+                        return true;
+                    }
+
+                    if (param.id !== null && !previousParamIds.has(param.id)) {
+                        const matchIdx = remainingDraftParams.findIndex(
+                            (draft) =>
+                                draft.name === param.name &&
+                                draft.sort_order === param.sort_order,
+                        );
+
+                        if (matchIdx !== -1) {
+                            remainingDraftParams.splice(matchIdx, 1);
+
+                            return true;
+                        }
+                    }
+
+                    return false;
+                })
+                .map((param) => param.clientKey);
+
+            form.defaults({ systems: freshSystems });
             form.reset();
         },
     });
@@ -394,11 +494,15 @@ const save = () => {
     <div class="space-y-6 px-4 py-6 md:px-6">
         <Head :title="`Sistemas e Parâmetros - ${team.name}`" />
 
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-4">
             <Heading
                 title="Sistemas e Parâmetros"
                 :description="`Gerencie os sistemas monitorados e os parâmetros da unidade ${team.name}`"
             />
+            <Button type="button" data-test="add-system" @click="addSystem">
+                <Plus class="size-4" />
+                Novo Sistema
+            </Button>
         </div>
 
         <div
@@ -412,10 +516,10 @@ const save = () => {
         </div>
 
         <!-- Accordion Section -->
-        <div class="space-y-4">
+        <div ref="systemsListRef" class="space-y-4">
             <div
                 v-for="(system, sysIndex) in form.systems"
-                :key="system.id"
+                :key="system.clientKey"
                 :draggable="systemDragAllowed"
                 @dragstart="onSystemDragStart($event, sysIndex)"
                 @dragover="onSystemDragOver($event, sysIndex)"
@@ -423,12 +527,12 @@ const save = () => {
                 @drop="onSystemDrop(sysIndex)"
                 @dragend="onSystemDragEnd"
                 class="overflow-hidden rounded-lg border bg-card shadow-xs transition-all duration-200"
-                :class="systemCardClass(system.id, sysIndex)"
+                :class="systemCardClass(system.clientKey, sysIndex)"
             >
                 <!-- Accordion Header -->
                 <div
                     class="flex cursor-pointer flex-wrap items-center justify-between gap-4 bg-muted/30 px-4 py-3 transition-colors select-none hover:bg-muted/50 md:px-6"
-                    @click="toggleSystem(system.id)"
+                    @click="toggleSystem(system.clientKey)"
                 >
                     <div class="flex min-w-[280px] flex-1 items-center gap-3">
                         <!-- Drag Grip -->
@@ -444,10 +548,10 @@ const save = () => {
                         <!-- Chevron toggle -->
                         <div
                             class="flex size-7 items-center justify-center rounded-md border bg-background text-muted-foreground hover:text-foreground"
-                            :aria-busy="loadingSystemId === system.id"
+                            :aria-busy="loadingSystemKey === system.clientKey"
                         >
                             <Loader2
-                                v-if="loadingSystemId === system.id"
+                                v-if="loadingSystemKey === system.clientKey"
                                 class="size-4 animate-spin text-primary"
                             />
                             <ChevronDown
@@ -455,29 +559,40 @@ const save = () => {
                                 class="size-4 transition-transform duration-200"
                                 :class="{
                                     'rotate-180': expandedSystems.includes(
-                                        system.id,
+                                        system.clientKey,
                                     ),
                                 }"
                             />
                         </div>
 
-                        <!-- Editable System Name (stops click propagation so it doesn't close accordion when editing) -->
-                        <div class="max-w-md flex-1" @click.stop>
+                        <!-- Editable System Name -->
+                        <div
+                            class="flex max-w-md flex-1 items-center gap-2"
+                            @click.stop
+                        >
                             <input
                                 v-model="system.name"
+                                :data-system-name-input="system.clientKey"
                                 type="text"
                                 class="w-full rounded border-none bg-transparent px-2 py-1 text-sm font-semibold transition-all hover:bg-muted/60 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
                                 placeholder="Nome do sistema"
                                 required
                             />
+                            <Badge
+                                v-if="system.id === null"
+                                variant="secondary"
+                                class="shrink-0 text-[10px]"
+                            >
+                                Novo
+                            </Badge>
                         </div>
                     </div>
 
-                    <!-- System active status & sort order (stops click propagation) -->
+                    <!-- System active status & sort order -->
                     <div class="flex items-center gap-6" @click.stop>
                         <div class="flex items-center gap-2">
                             <button
-                                :id="`sys-active-${system.id}`"
+                                :id="`sys-active-${system.clientKey}`"
                                 type="button"
                                 role="switch"
                                 :aria-checked="system.is_active"
@@ -498,7 +613,7 @@ const save = () => {
                                 />
                             </button>
                             <Label
-                                :for="`sys-active-${system.id}`"
+                                :for="`sys-active-${system.clientKey}`"
                                 class="cursor-pointer text-xs font-medium"
                                 @click="system.is_active = !system.is_active"
                             >
@@ -512,463 +627,56 @@ const save = () => {
                             >
                                 Pos. {{ sysIndex + 1 }}
                             </span>
+
+                            <Button
+                                v-if="system.id === null"
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                class="size-7 text-muted-foreground hover:text-destructive"
+                                title="Remover sistema não salvo"
+                                aria-label="Remover sistema não salvo"
+                                @click="removeDraftSystem(sysIndex)"
+                            >
+                                <Trash2 class="size-3.5" />
+                            </Button>
                         </div>
                     </div>
                 </div>
 
                 <!-- Accordion Content (Parameters list) -->
-                <div
-                    v-if="expandedSystems.includes(system.id)"
-                    class="border-t border-border bg-background"
-                >
-                    <div class="overflow-x-auto">
-                        <table class="w-full border-collapse text-left">
-                            <thead>
-                                <tr
-                                    class="border-b border-border bg-muted/10 text-xs font-semibold text-muted-foreground"
-                                >
-                                    <th class="w-[34px] px-1.5 py-2"></th>
-                                    <th class="w-[52px] px-2 py-2 text-center">
-                                        Ativo
-                                    </th>
-                                    <th
-                                        class="w-[155px] min-w-[130px] px-2 py-2"
-                                    >
-                                        Nome do Parâmetro
-                                    </th>
-                                    <th class="w-[112px] px-2 py-2">
-                                        Categoria
-                                    </th>
-                                    <th class="w-[115px] px-2 py-2">Tag</th>
-                                    <th class="w-[84px] px-2 py-2">Unidade</th>
-                                    <th
-                                        class="w-[68px] px-1.5 py-2 text-center"
-                                    >
-                                        Decimais
-                                    </th>
-                                    <th
-                                        class="w-[72px] px-1.5 py-2 text-center"
-                                    >
-                                        EWMA - λ
-                                    </th>
-                                    <th
-                                        class="w-[78px] px-1.5 py-2 text-center"
-                                    >
-                                        EWMA - Nível
-                                    </th>
-                                    <th class="w-[90px] px-2 py-2 text-center">
-                                        Limites
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-border/60">
-                                <template
-                                    v-for="(
-                                        parameter, paramIndex
-                                    ) in system.parameters"
-                                    :key="parameter.id"
-                                >
-                                    <!-- Main Parameter Row -->
-                                    <tr
-                                        :draggable="dragAllowed"
-                                        @dragstart="
-                                            onParamDragStart(
-                                                $event,
-                                                system.id,
-                                                paramIndex,
-                                            )
-                                        "
-                                        @dragover="
-                                            onParamDragOver(
-                                                $event,
-                                                system.id,
-                                                paramIndex,
-                                            )
-                                        "
-                                        @dragleave="onParamDragLeave"
-                                        @drop="
-                                            onParamDrop(system.id, paramIndex)
-                                        "
-                                        @dragend="onParamDragEnd"
-                                        class="group transition-colors hover:bg-muted/10"
-                                        :class="
-                                            paramRowClass(
-                                                system.id,
-                                                parameter.id,
-                                                paramIndex,
-                                            )
-                                        "
-                                    >
-                                        <!-- Drag Handle -->
-                                        <td
-                                            class="px-1.5 py-1.5 text-center align-middle"
-                                        >
-                                            <div
-                                                class="mx-auto flex size-6 cursor-grab items-center justify-center rounded-md border bg-background text-muted-foreground hover:text-foreground active:cursor-grabbing"
-                                                @mousedown="dragAllowed = true"
-                                                @mouseleave="
-                                                    dragAllowed = false
-                                                "
-                                            >
-                                                <GripVertical
-                                                    class="size-3.5"
-                                                />
-                                            </div>
-                                        </td>
-
-                                        <!-- Active Status -->
-                                        <td
-                                            class="px-2 py-1.5 text-center align-middle"
-                                        >
-                                            <div
-                                                class="flex items-center justify-center"
-                                            >
-                                                <button
-                                                    type="button"
-                                                    role="switch"
-                                                    :aria-checked="
-                                                        parameter.is_active
-                                                    "
-                                                    class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-none"
-                                                    :class="
-                                                        parameter.is_active
-                                                            ? 'bg-primary'
-                                                            : 'bg-muted'
-                                                    "
-                                                    @click="
-                                                        parameter.is_active =
-                                                            !parameter.is_active
-                                                    "
-                                                >
-                                                    <span
-                                                        aria-hidden="true"
-                                                        class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out"
-                                                        :class="
-                                                            parameter.is_active
-                                                                ? 'translate-x-4'
-                                                                : 'translate-x-0'
-                                                        "
-                                                    />
-                                                </button>
-                                            </div>
-                                        </td>
-
-                                        <!-- Name -->
-                                        <td class="px-2 py-1.5 align-middle">
-                                            <input
-                                                v-model="parameter.name"
-                                                type="text"
-                                                class="w-full rounded border-none bg-transparent px-1.5 py-1 text-xs transition-all hover:bg-muted/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none sm:text-sm"
-                                                placeholder="Nome do parâmetro"
-                                                required
-                                            />
-                                        </td>
-
-                                        <!-- Category -->
-                                        <td class="px-2 py-1.5 align-middle">
-                                            <Select
-                                                :model-value="
-                                                    parameter.category ??
-                                                    NONE_CATEGORY_VALUE
-                                                "
-                                                @update:model-value="
-                                                    (val) =>
-                                                        (parameter.category =
-                                                            !val ||
-                                                            val ===
-                                                                NONE_CATEGORY_VALUE
-                                                                ? null
-                                                                : (val as ParameterCategory))
-                                                "
-                                            >
-                                                <SelectTrigger
-                                                    size="sm"
-                                                    :aria-label="
-                                                        'Categoria de ' +
-                                                        parameter.name
-                                                    "
-                                                    class="h-7 w-[104px] px-2 text-xs"
-                                                >
-                                                    <SelectValue
-                                                        placeholder="Nenhum"
-                                                    >
-                                                        <ParameterCategoryBadge
-                                                            v-if="
-                                                                parameter.category
-                                                            "
-                                                            :category="
-                                                                parameter.category
-                                                            "
-                                                        />
-                                                        <span
-                                                            v-else
-                                                            class="text-xs text-muted-foreground"
-                                                        >
-                                                            Nenhum
-                                                        </span>
-                                                    </SelectValue>
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem
-                                                        :value="
-                                                            NONE_CATEGORY_VALUE
-                                                        "
-                                                    >
-                                                        <span
-                                                            class="text-muted-foreground"
-                                                        >
-                                                            Nenhum
-                                                        </span>
-                                                    </SelectItem>
-                                                    <SelectItem
-                                                        v-for="cat in parameterCategories"
-                                                        :key="cat.value"
-                                                        :value="cat.value"
-                                                    >
-                                                        <div
-                                                            class="flex items-center gap-2"
-                                                        >
-                                                            <ParameterCategoryBadge
-                                                                :category="
-                                                                    cat.value
-                                                                "
-                                                            />
-                                                            <span
-                                                                class="text-xs text-muted-foreground"
-                                                            >
-                                                                {{ cat.label }}
-                                                            </span>
-                                                        </div>
-                                                    </SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </td>
-
-                                        <!-- Tag -->
-                                        <td class="px-2 py-1.5 align-middle">
-                                            <input
-                                                v-model="parameter.tag"
-                                                type="text"
-                                                class="w-full rounded border-none bg-transparent px-1.5 py-1 text-xs transition-all hover:bg-muted/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none sm:text-sm"
-                                                placeholder="Tag"
-                                            />
-                                        </td>
-
-                                        <!-- Unit -->
-                                        <td class="px-2 py-1.5 align-middle">
-                                            <input
-                                                v-model="parameter.unit"
-                                                type="text"
-                                                class="w-full rounded border-none bg-transparent px-1.5 py-1 text-xs transition-all hover:bg-muted/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none sm:text-sm"
-                                                placeholder="Ex: °C"
-                                            />
-                                        </td>
-
-                                        <!-- Decimals -->
-                                        <td
-                                            class="px-1.5 py-1.5 text-center align-middle"
-                                        >
-                                            <input
-                                                v-model.number="
-                                                    parameter.decimals
-                                                "
-                                                type="number"
-                                                min="0"
-                                                max="10"
-                                                class="mx-auto h-7 w-12 rounded border border-input bg-transparent px-1 py-0.5 text-center text-xs transition-all focus:bg-background focus:ring-1 focus:ring-ring"
-                                            />
-                                        </td>
-
-                                        <td class="px-1.5 py-1.5 text-center">
-                                            <input
-                                                v-model.number="
-                                                    parameter.ewma_lambda
-                                                "
-                                                type="number"
-                                                min="0.001"
-                                                max="1"
-                                                step="any"
-                                                required
-                                                :aria-label="
-                                                    'EWMA - λ de ' +
-                                                    parameter.name
-                                                "
-                                                class="h-7 w-14 rounded border border-input bg-transparent px-1 text-center text-xs"
-                                            />
-                                        </td>
-                                        <td class="px-1.5 py-1.5 text-center">
-                                            <input
-                                                v-model.number="
-                                                    parameter.ewma_level
-                                                "
-                                                type="number"
-                                                min="0.001"
-                                                max="100"
-                                                step="any"
-                                                required
-                                                :aria-label="
-                                                    'EWMA - Nível de ' +
-                                                    parameter.name
-                                                "
-                                                class="h-7 w-14 rounded border border-input bg-transparent px-1 text-center text-xs"
-                                            />
-                                        </td>
-
-                                        <!-- Alerts Toggle -->
-                                        <td
-                                            class="px-2 py-1.5 text-center align-middle"
-                                        >
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                class="h-7 px-2 text-xs"
-                                                :class="{
-                                                    'border-primary/40 bg-primary/10 text-primary hover:bg-primary/20':
-                                                        expandedAlerts.includes(
-                                                            parameter.id,
-                                                        ),
-                                                }"
-                                                @click="
-                                                    toggleAlerts(parameter.id)
-                                                "
-                                            >
-                                                <span>Limites</span>
-                                                <ChevronDown
-                                                    class="ml-1 size-3.5 transition-transform duration-200"
-                                                    :class="{
-                                                        'rotate-180':
-                                                            expandedAlerts.includes(
-                                                                parameter.id,
-                                                            ),
-                                                    }"
-                                                />
-                                            </Button>
-                                        </td>
-                                    </tr>
-
-                                    <!-- Collapsible Alerts/Limits Row -->
-                                    <tr
-                                        v-show="
-                                            expandedAlerts.includes(
-                                                parameter.id,
-                                            )
-                                        "
-                                        @dragover="
-                                            onParamDragOver(
-                                                $event,
-                                                system.id,
-                                                paramIndex,
-                                            )
-                                        "
-                                        @dragleave="onParamDragLeave"
-                                        @drop="
-                                            onParamDrop(system.id, paramIndex)
-                                        "
-                                        :class="{
-                                            [DROP_AFTER_CLASS]:
-                                                isParamDropTarget(
-                                                    system.id,
-                                                    paramIndex,
-                                                    'after',
-                                                ) &&
-                                                expandedAlerts.includes(
-                                                    parameter.id,
-                                                ),
-                                        }"
-                                    >
-                                        <td
-                                            colspan="10"
-                                            class="border-b border-border/80 bg-muted/15 px-6 py-4"
-                                        >
-                                            <div
-                                                class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4"
-                                            >
-                                                <div
-                                                    v-for="level in [
-                                                        1, 2, 3, 4,
-                                                    ]"
-                                                    :key="level"
-                                                    class="space-y-3 rounded-lg border border-border/60 bg-background p-3"
-                                                >
-                                                    <div
-                                                        class="flex items-center gap-1.5 text-xs font-semibold text-foreground/80"
-                                                    >
-                                                        <AlertTriangle
-                                                            class="size-3.5 text-amber-500"
-                                                        />
-                                                        Nível de Alerta
-                                                        {{ level }}
-                                                    </div>
-                                                    <div
-                                                        class="grid grid-cols-2 gap-2"
-                                                    >
-                                                        <div class="space-y-1">
-                                                            <Label
-                                                                :for="`param-${parameter.id}-l${level}-min`"
-                                                                class="text-[10px] font-semibold text-muted-foreground uppercase"
-                                                                >Mínimo</Label
-                                                            >
-                                                            <input
-                                                                :id="`param-${parameter.id}-l${level}-min`"
-                                                                v-model.number="
-                                                                    parameter[
-                                                                        `alert_${level}_min` as keyof ParameterData
-                                                                    ]
-                                                                "
-                                                                type="number"
-                                                                step="any"
-                                                                class="h-8 w-full rounded border border-input bg-transparent px-2 py-1 text-xs transition-all focus:bg-background focus:ring-1 focus:ring-ring"
-                                                                placeholder="Nenhum"
-                                                            />
-                                                        </div>
-                                                        <div class="space-y-1">
-                                                            <Label
-                                                                :for="`param-${parameter.id}-l${level}-max`"
-                                                                class="text-[10px] font-semibold text-muted-foreground uppercase"
-                                                                >Máximo</Label
-                                                            >
-                                                            <input
-                                                                :id="`param-${parameter.id}-l${level}-max`"
-                                                                v-model.number="
-                                                                    parameter[
-                                                                        `alert_${level}_max` as keyof ParameterData
-                                                                    ]
-                                                                "
-                                                                type="number"
-                                                                step="any"
-                                                                class="h-8 w-full rounded border border-input bg-transparent px-2 py-1 text-xs transition-all focus:bg-background focus:ring-1 focus:ring-ring"
-                                                                placeholder="Nenhum"
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                </template>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <!-- Empty state inside accordion -->
-                    <div
-                        v-if="system.parameters.length === 0"
-                        class="p-8 text-center text-sm text-muted-foreground"
-                    >
-                        Nenhum parâmetro cadastrado para este sistema.
-                    </div>
-                </div>
+                <SystemParametersTable
+                    v-if="expandedSystems.includes(system.clientKey)"
+                    :system="system"
+                    :parameter-categories="parameterCategories"
+                    :expanded-alerts="expandedAlerts"
+                    @toggle-alerts="toggleAlerts"
+                    @add-parameter="addParameter(system)"
+                    @remove-draft-parameter="
+                        (paramIndex) => removeDraftParameter(system, paramIndex)
+                    "
+                />
             </div>
 
             <!-- Empty state for systems -->
             <div
                 v-if="form.systems.length === 0"
-                class="flex flex-col items-center justify-center rounded-lg border border-dashed bg-card p-12 text-center"
+                class="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card p-12 text-center"
             >
-                <Sliders class="mb-2 size-10 text-muted-foreground/60" />
+                <Sliders class="size-10 text-muted-foreground/60" />
                 <p class="text-sm font-medium">
                     Nenhum sistema monitorado cadastrado para esta unidade.
                 </p>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-test="add-system-empty"
+                    @click="addSystem"
+                >
+                    <Plus class="size-4" />
+                    Novo Sistema
+                </Button>
             </div>
         </div>
 
