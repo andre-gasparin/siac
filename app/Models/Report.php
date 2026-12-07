@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $finished_at
  * @property Carbon|null $emailed_at
  * @property int $email_count
+ * @property int $comment_notification_count
  * @property array<string, mixed>|null $settings
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -44,12 +45,20 @@ use Illuminate\Support\Carbon;
     'finished_at',
     'emailed_at',
     'email_count',
+    'comment_notification_count',
     'settings',
 ])]
 class Report extends Model
 {
     /** @use HasFactory<Factory<static>> */
     use HasFactory, SoftDeletes;
+
+    /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'comment_notification_count' => 0,
+    ];
 
     /**
      * Get the team that owns the report.
@@ -127,6 +136,7 @@ class Report extends Model
             'finished_at' => 'datetime',
             'emailed_at' => 'datetime',
             'email_count' => 'integer',
+            'comment_notification_count' => 'integer',
             'settings' => 'array',
         ];
     }

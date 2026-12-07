@@ -2,9 +2,11 @@
 
 namespace App\Features\Reports\Services;
 
+use App\Features\Reports\Support\ReportEmailFormatter;
 use App\Jobs\SendReportRecipientEmail;
 use App\Models\Report;
 use App\Models\ReportComment;
+use App\Models\ReportItem;
 use App\Models\ReportRecipient;
 use App\Models\Team;
 use App\Models\User;
@@ -238,70 +240,160 @@ class ReportDeliveryService
             throw ValidationException::withMessages(['comment_ids' => 'Selecione ao menos uma interação pendente de notificação.']);
         }
 
-        $commentsQuery = ReportComment::query()
-            ->whereBelongsTo($report)
-            ->whereIn('id', $uniqueIds)
-            ->whereNull('notified_at')
-            ->with(['reportItem.monitoredSystem:id,name', 'user:id,name', 'recipient:id,name']);
-
-        if ($recipient !== null) {
-            $commentsQuery->where('report_recipient_id', $recipient->id);
-        } elseif ($user !== null) {
-            $commentsQuery->where('user_id', $user->id);
-        } else {
+        if ($recipient === null && $user === null) {
             abort(403);
         }
 
-        $comments = $commentsQuery->oldest()->get();
-        if ($comments->isEmpty()) {
-            throw ValidationException::withMessages(['comment_ids' => 'Nenhuma interação pendente válida foi encontrada.']);
-        }
-
-        $recipients = DB::transaction(fn () => $this->syncRecipients($team, $report));
-        if ($recipients->isEmpty()) {
-            throw ValidationException::withMessages(['recipients' => 'Adicione ao menos um destinatário para receber o relatório.']);
-        }
-
         $batch = (string) Str::uuid();
-        /** @var list<array{system: string, author: string, body: string}> $interactions */
-        $interactions = $comments->map(fn (ReportComment $comment): array => [
-            'system' => $comment->reportItem->monitoredSystem->name ?? 'Sistema',
-            'author' => $comment->user_id
-                ? ($comment->user->name ?? 'Usuário')
-                : ($comment->recipient->name ?? 'Destinatário'),
-            'body' => mb_substr(trim($comment->body), 0, 300),
-        ])->values()->all();
+        $clientName = ReportEmailFormatter::parseTeamName($team->name)['client'];
+        $recipientIds = [];
+        /** @var list<array{system_id: int, system: string, system_order: int, author: string, organization: string, created_at: ?string}> $interactions */
+        $interactions = [];
+        $notificationSequence = 0;
+        $notifiedCount = 0;
 
-        $commentIdList = $comments->pluck('id')->map(fn (mixed $id): int => (int) $id)->values()->all();
+        DB::transaction(function () use (
+            $team,
+            $report,
+            $uniqueIds,
+            $user,
+            $recipient,
+            $batch,
+            $clientName,
+            &$recipientIds,
+            &$interactions,
+            &$notificationSequence,
+            &$notifiedCount,
+        ): void {
+            $lockedReport = Report::query()
+                ->whereBelongsTo($team)
+                ->whereKey($report->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        DB::transaction(function () use ($report, $commentIdList, $user, $recipient, $batch, $recipients): void {
+            if ($lockedReport->status !== 'completed') {
+                throw ValidationException::withMessages(['report' => 'Finalize o relatório antes de reenviá-lo por e-mail.']);
+            }
+
+            $commentsQuery = ReportComment::query()
+                ->whereBelongsTo($lockedReport)
+                ->whereIn('id', $uniqueIds)
+                ->whereNull('notified_at')
+                ->with([
+                    'reportItem.monitoredSystem:id,name,sort_order',
+                    'reportItem.childReportItems.monitoredSystem:id,name,sort_order',
+                    'user:id,name,is_admin',
+                    'recipient:id,name',
+                ]);
+
+            if ($recipient !== null) {
+                $commentsQuery->where('report_recipient_id', $recipient->id);
+            } elseif ($user !== null) {
+                $commentsQuery->where('user_id', $user->id);
+            }
+
+            $comments = $commentsQuery->oldest('created_at')->oldest('id')->get();
+            if ($comments->isEmpty()) {
+                throw ValidationException::withMessages(['comment_ids' => 'Nenhuma interação pendente válida foi encontrada.']);
+            }
+
+            $recipients = $this->syncRecipients($team, $lockedReport);
+            if ($recipients->isEmpty()) {
+                throw ValidationException::withMessages(['recipients' => 'Adicione ao menos um destinatário para receber o relatório.']);
+            }
+
+            $notificationSequence = $lockedReport->comment_notification_count + 1;
+            $lockedReport->update(['comment_notification_count' => $notificationSequence]);
+
+            $commentIdList = $comments->pluck('id')->map(fn (mixed $id): int => (int) $id)->values()->all();
+            $notifiedCount = count($commentIdList);
+
             ReportComment::query()
-                ->whereBelongsTo($report)
+                ->whereBelongsTo($lockedReport)
                 ->whereIn('id', $commentIdList)
                 ->whereNull('notified_at')
                 ->update(['notified_at' => now()]);
 
+            $interactions = array_values($comments->map(function (ReportComment $comment) use ($clientName): array {
+                $item = $comment->reportItem;
+                $isConsucal = $comment->user_id !== null && (bool) $comment->user?->is_admin;
+
+                return [
+                    'system_id' => (int) ($item->monitored_system_id ?? $item->id),
+                    'system' => $this->formatSystemTitle($item),
+                    'system_order' => (int) ($item->monitoredSystem->sort_order ?? $item->sort_order),
+                    'author' => $comment->user_id
+                        ? ($comment->user->name ?? 'Usuário')
+                        : ($comment->recipient->name ?? 'Destinatário'),
+                    'organization' => $isConsucal ? 'Consucal' : $clientName,
+                    'created_at' => $comment->created_at?->toIso8601String(),
+                ];
+            })->all());
+
+            $recipientIds = $this->recipientIds($recipients);
+
             $this->reports->record(
-                $report,
+                $lockedReport,
                 'interactions.notified',
                 $user,
                 recipient: $recipient,
                 metadata: [
                     'batch' => $batch,
                     'comment_ids' => $commentIdList,
-                    'recipient_count' => $recipients->count(),
+                    'recipient_count' => count($recipientIds),
+                    'notification_sequence' => $notificationSequence,
                 ],
+            );
+
+            $this->dispatch(
+                $lockedReport,
+                $recipientIds,
+                $batch,
+                $user,
+                $interactions,
+                'interactions',
+                $notificationSequence,
             );
         });
 
-        $this->dispatch($report, $this->recipientIds($recipients), $batch, $user, $interactions, 'interactions');
+        return $notifiedCount;
+    }
 
-        return count($commentIdList);
+    private function formatSystemTitle(ReportItem $item): string
+    {
+        $parentName = $item->monitoredSystem->name ?? 'Sistema';
+        $children = $item->childReportItems
+            ->sortBy(fn (ReportItem $child): array => [
+                $child->monitoredSystem->sort_order ?? $child->sort_order,
+                $child->id,
+            ])
+            ->values();
+
+        if ($children->isEmpty()) {
+            return $parentName;
+        }
+
+        $names = array_merge(
+            [$parentName],
+            $children->map(fn (ReportItem $child): ?string => $child->monitoredSystem?->name)->filter()->values()->all(),
+        );
+
+        if (count($names) <= 1) {
+            return $names[0];
+        }
+
+        if (count($names) === 2) {
+            return "{$names[0]} e {$names[1]}";
+        }
+
+        $last = array_pop($names);
+
+        return implode(', ', $names).' e '.$last;
     }
 
     /**
      * @param  list<int>  $recipientIds
-     * @param  list<array{system: string, author: string, body: string}>  $interactions
+     * @param  list<array<string, mixed>>  $interactions
      */
     private function dispatch(
         Report $report,
@@ -310,16 +402,29 @@ class ReportDeliveryService
         ?User $user,
         array $interactions = [],
         string $deliveryType = 'initial',
+        ?int $notificationSequence = null,
     ): void {
-        $this->reports->record($report, 'delivery.queued', $user, metadata: [
+        $metadata = [
             'batch' => $batch,
             'recipient_count' => count($recipientIds),
             'recipient_ids' => $recipientIds,
             'delivery_type' => $deliveryType,
-        ]);
+        ];
+
+        if ($notificationSequence !== null) {
+            $metadata['notification_sequence'] = $notificationSequence;
+        }
+
+        $this->reports->record($report, 'delivery.queued', $user, metadata: $metadata);
 
         foreach ($recipientIds as $recipientId) {
-            SendReportRecipientEmail::dispatch($recipientId, $batch, $interactions, $deliveryType)->afterCommit();
+            SendReportRecipientEmail::dispatch(
+                $recipientId,
+                $batch,
+                $interactions,
+                $deliveryType,
+                $notificationSequence,
+            )->afterCommit();
         }
     }
 }

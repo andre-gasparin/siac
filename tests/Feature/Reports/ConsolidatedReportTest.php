@@ -1118,7 +1118,9 @@ test('preview exposes is_own and notified_at on comments and can notify recipien
     Queue::assertPushed(SendReportRecipientEmail::class, function (SendReportRecipientEmail $job) {
         return count($job->interactions) === 1
             && $job->interactions[0]['system'] === 'Água bruta'
-            && $job->interactions[0]['body'] === 'Ajuste confirmado pela equipe Consucal.';
+            && $job->interactions[0]['organization'] === 'Consucal'
+            && $job->deliveryType === 'interactions'
+            && $job->notificationSequence === 1;
     });
 
     $this->assertDatabaseHas('report_activities', [
@@ -1245,6 +1247,8 @@ test('report show and preview expose deliveryHistory with queued and sent events
 });
 
 test('report access notification renders custom blade email view with individual token link', function () {
+    $this->team->update(['name' => 'Innova - Un. Triunfo']);
+
     $report = createConsolidatedReport($this);
     $report->update(['status' => 'completed', 'finished_at' => now()]);
 
@@ -1252,28 +1256,42 @@ test('report access notification renders custom blade email view with individual
     $recipient = ReportRecipient::query()->create([
         'team_id' => $this->team->id,
         'report_id' => $report->id,
-        'name' => 'Engenharia Processos',
+        'name' => 'Marcos Almeida',
         'email' => 'engenharia@innova.com',
         'access_token' => $token,
         'token_hash' => hash('sha256', $token),
     ]);
 
-    $notification = new ReportAccessNotification($recipient, [
-        [
-            'system' => 'Água bruta',
-            'author' => 'Admin',
-            'body' => 'Ajuste aplicado.',
+    $notification = new ReportAccessNotification(
+        recipient: $recipient,
+        interactions: [
+            [
+                'system_id' => $this->system->id,
+                'system' => 'Água bruta',
+                'system_order' => 1,
+                'author' => 'Ricardo Costa',
+                'organization' => 'Consucal',
+                'created_at' => '2026-12-04T17:10:00Z',
+                'body' => 'Texto privado que nao deve vazar no e-mail.',
+            ],
         ],
-    ]);
+        deliveryType: 'interactions',
+        notificationSequence: 1,
+    );
 
     $mailMessage = $notification->toMail($recipient);
-    $html = view($mailMessage->view, $mailMessage->viewData)->render();
+    $html = view($mailMessage->view[0], $mailMessage->viewData)->render();
 
-    expect($mailMessage->view)->toBe('emails.reports.access')
-        ->and($html)->toContain('Engenharia Processos')
-        ->and($html)->toContain($this->team->name)
+    expect($mailMessage->view)->toBe(['emails.reports.access', 'emails.reports.access-text'])
+        ->and($mailMessage->subject)->toBe('Relatório de Controle Químico do Ciclo Água-Vapor – 04/08/2026 (Innova - Un. Triunfo) 💬 01')
+        ->and($mailMessage->from)->toBe([config('mail.from.address'), 'Consucal | SIAC'])
+        ->and($html)->toContain('Olá, Marcos.')
+        ->and($html)->toContain('Innova – Unidade Triunfo')
+        ->and($html)->toContain('Relatório comentado')
+        ->and($html)->toContain('Ricardo Costa')
+        ->and($html)->toContain('04/12/2026 às 14h10')
         ->and($html)->toContain(route('reports.public.show', ['token' => $token]))
-        ->and($html)->toContain('Ajuste aplicado.');
+        ->and($html)->not->toContain('Texto privado que nao deve vazar no e-mail.');
 });
 
 test('report show and preview include currentTeam logoUrl when team has a logo', function () {

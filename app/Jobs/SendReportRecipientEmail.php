@@ -27,13 +27,14 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
     public array $backoff = [1, 5, 10];
 
     /**
-     * @param  list<array{system: string, author: string, body: string}>  $interactions
+     * @param  list<array<string, mixed>>  $interactions
      */
     public function __construct(
         public int $recipientId,
         public string $batch,
         public array $interactions = [],
         public string $deliveryType = 'initial',
+        public ?int $notificationSequence = null,
     ) {}
 
     public function uniqueId(): string
@@ -50,7 +51,12 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
         }
 
         Notification::route('mail', [$recipient->email => $recipient->name])
-            ->notifyNow(new ReportAccessNotification($recipient, $this->interactions));
+            ->notifyNow(new ReportAccessNotification(
+                recipient: $recipient,
+                interactions: $this->interactions,
+                deliveryType: $this->deliveryType,
+                notificationSequence: $this->notificationSequence,
+            ));
 
         DB::transaction(function () use ($recipient): void {
             $recipient->refresh()->update([
@@ -60,17 +66,24 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
             ]);
             $recipient->report()->increment('email_count');
             $recipient->report()->update(['emailed_at' => now()]);
+
+            $metadata = [
+                'batch' => $this->batch,
+                'email' => $recipient->email,
+                'recipient_name' => $recipient->name,
+                'delivery_type' => $this->deliveryType,
+            ];
+
+            if ($this->notificationSequence !== null) {
+                $metadata['notification_sequence'] = $this->notificationSequence;
+            }
+
             ReportActivity::query()->create([
                 'team_id' => $recipient->team_id,
                 'report_id' => $recipient->report_id,
                 'report_recipient_id' => $recipient->id,
                 'action' => 'delivery.sent',
-                'metadata' => [
-                    'batch' => $this->batch,
-                    'email' => $recipient->email,
-                    'recipient_name' => $recipient->name,
-                    'delivery_type' => $this->deliveryType,
-                ],
+                'metadata' => $metadata,
             ]);
         });
 
@@ -93,18 +106,25 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
         }
 
         $recipient->update(['last_failed_at' => now()]);
+
+        $metadata = [
+            'batch' => $this->batch,
+            'email' => $recipient->email,
+            'recipient_name' => $recipient->name,
+            'delivery_type' => $this->deliveryType,
+            'error' => $exception?->getMessage(),
+        ];
+
+        if ($this->notificationSequence !== null) {
+            $metadata['notification_sequence'] = $this->notificationSequence;
+        }
+
         ReportActivity::query()->create([
             'team_id' => $recipient->team_id,
             'report_id' => $recipient->report_id,
             'report_recipient_id' => $recipient->id,
             'action' => 'delivery.failed',
-            'metadata' => [
-                'batch' => $this->batch,
-                'email' => $recipient->email,
-                'recipient_name' => $recipient->name,
-                'delivery_type' => $this->deliveryType,
-                'error' => $exception?->getMessage(),
-            ],
+            'metadata' => $metadata,
         ]);
 
         ReportDeliveryUpdatedEvent::dispatchSafely(

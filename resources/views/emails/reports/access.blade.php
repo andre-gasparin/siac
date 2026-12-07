@@ -1,126 +1,624 @@
+@php
+    $mailMessage = $message ?? null;
+    $iconPaths = $iconPaths ?? [];
+    $iconSrc = static function (string $key) use ($iconPaths, $mailMessage): string {
+        $path = $iconPaths[$key] ?? public_path("images/email/{$key}.png");
+        if (is_object($mailMessage) && method_exists($mailMessage, 'embed') && is_file($path)) {
+            return (string) $mailMessage->embed($path);
+        }
+
+        return asset("images/email/{$key}.png");
+    };
+@endphp
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="x-apple-disable-message-reformatting">
+    <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
+    <meta name="color-scheme" content="light dark">
+    <meta name="supported-color-schemes" content="light dark">
     <title>{{ $subjectLine }}</title>
+    <!--[if mso]>
+    <noscript>
+        <xml>
+            <o:OfficeDocumentSettings>
+                <o:PixelsPerInch>96</o:PixelsPerInch>
+            </o:OfficeDocumentSettings>
+        </xml>
+    </noscript>
+    <![endif]-->
+    <style>
+        html, body {
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            background-color: #f6f7f9;
+            -webkit-text-size-adjust: 100%;
+            -ms-text-size-adjust: 100%;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        table, td {
+            mso-table-lspace: 0pt !important;
+            mso-table-rspace: 0pt !important;
+        }
+
+        img {
+            border: 0;
+            outline: none;
+            text-decoration: none;
+            -ms-interpolation-mode: bicubic;
+        }
+
+        a[x-apple-data-detectors],
+        u + #body a,
+        #MessageViewBody a {
+            color: inherit !important;
+            text-decoration: none !important;
+            font-size: inherit !important;
+            font-family: inherit !important;
+            font-weight: inherit !important;
+            line-height: inherit !important;
+        }
+
+        @media only screen and (max-width: 600px) {
+            .outer-wrap {
+                padding: 12px 8px 20px 8px !important;
+            }
+
+            .email-header-cell {
+                padding: 10px 16px !important;
+            }
+
+            .siac-cell {
+                padding-left: 14px !important;
+            }
+
+            .details-top-cell {
+                padding: 16px 16px 14px 16px !important;
+            }
+
+            .report-heading {
+                font-size: 18px !important;
+                line-height: 1.3 !important;
+            }
+
+            .date-band-cell {
+                padding: 12px 16px 14px 16px !important;
+            }
+
+            .date-value {
+                font-size: 17px !important;
+            }
+
+            .calendar-box {
+                width: 33px !important;
+                height: 33px !important;
+            }
+
+            .email-body-cell {
+                padding: 18px 16px 20px 16px !important;
+            }
+
+            .access-module-inner {
+                padding: 7px !important;
+            }
+
+            .feature-cell {
+                padding: 0 3px !important;
+            }
+
+            .feature-label {
+                font-size: 11px !important;
+            }
+
+            .email-foot-cell {
+                padding: 12px 16px !important;
+            }
+        }
+
+        @media only screen and (max-width: 520px) {
+            .date-cell,
+            .status-cell {
+                display: block !important;
+                width: 100% !important;
+                text-align: left !important;
+            }
+
+            .status-cell {
+                padding-top: 10px !important;
+            }
+
+            .interactions-head-cell {
+                padding: 9px 11px !important;
+            }
+
+            .system-box-cell {
+                padding: 10px 11px !important;
+            }
+
+            .interactions-title-cell,
+            .interactions-count-cell {
+                display: block !important;
+                width: 100% !important;
+                text-align: left !important;
+            }
+
+            .interactions-count-cell {
+                padding-top: 3px !important;
+            }
+
+            .comment-person-cell,
+            .comment-time-cell {
+                display: block !important;
+                width: 100% !important;
+                text-align: left !important;
+            }
+
+            .comment-time-cell {
+                padding-top: 3px !important;
+            }
+        }
+
+        @media only screen and (max-width: 375px) {
+            .outer-wrap {
+                padding: 8px 6px 16px 6px !important;
+            }
+
+            .email-header-cell {
+                padding: 10px 12px !important;
+            }
+
+            .consucal-wordmark {
+                font-size: 21px !important;
+            }
+
+            .siac-wordmark {
+                font-size: 19px !important;
+            }
+
+            .siac-cell {
+                padding-left: 10px !important;
+            }
+
+            .details-top-cell,
+            .date-band-cell,
+            .email-body-cell,
+            .email-foot-cell {
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+            }
+
+            .features-table,
+            .features-table tbody,
+            .features-table tr {
+                display: block !important;
+                width: 100% !important;
+            }
+
+            .features-table tr {
+                font-size: 0 !important;
+                line-height: 0 !important;
+            }
+
+            .feature-cell {
+                display: inline-block !important;
+                width: 50% !important;
+                vertical-align: top !important;
+                padding: 10px 6px !important;
+                border-left: 0 !important;
+            }
+
+            .feature-cell-2,
+            .feature-cell-4 {
+                border-left: 1px solid #e0e7ed !important;
+            }
+
+            .feature-cell-3,
+            .feature-cell-4 {
+                border-top: 1px solid #e0e7ed !important;
+            }
+        }
+
+        @media (prefers-color-scheme: dark) {
+            html, body, .outer-bg {
+                background-color: #171e27 !important;
+            }
+
+            .email-card {
+                background-color: #242e39 !important;
+                border-color: #455565 !important;
+                color: #dbe4ed !important;
+            }
+
+            .email-header-cell {
+                background-color: #19394f !important;
+            }
+
+            .details-top-cell,
+            .email-foot-cell {
+                background-color: #2b3744 !important;
+                border-color: #455565 !important;
+            }
+
+            .date-band-cell {
+                background-color: #26323f !important;
+                border-color: #455565 !important;
+            }
+
+            .email-body-cell {
+                background-color: #242e39 !important;
+            }
+
+            .title-text,
+            .report-heading,
+            .client-label,
+            .date-value {
+                color: #e4edf5 !important;
+            }
+
+            .body-text {
+                color: #dbe4ed !important;
+            }
+
+            .muted-text {
+                color: #b4c4d3 !important;
+            }
+
+            .client-accent {
+                border-left-color: #8ab2ce !important;
+            }
+
+            .calendar-box {
+                background-color: #3a4b5b !important;
+            }
+
+            .status-new {
+                background-color: #254b3b !important;
+            }
+
+            .status-new .status-text {
+                color: #b8e6ca !important;
+            }
+
+            .status-resend {
+                background-color: #304a63 !important;
+            }
+
+            .status-resend .status-text {
+                color: #c1def5 !important;
+            }
+
+            .status-comment {
+                background-color: #564526 !important;
+            }
+
+            .status-comment .status-text {
+                color: #f5db9f !important;
+            }
+
+            .access-module {
+                background-color: #242e39 !important;
+                border-color: #4b5d6e !important;
+            }
+
+            .access-btn-cell {
+                background-color: #285574 !important;
+            }
+
+            .features-wrap,
+            .feature-cell,
+            .system-box-cell {
+                border-color: #455565 !important;
+            }
+
+            .feature-label {
+                color: #a7c3d9 !important;
+            }
+
+            .interactions-box {
+                border-color: #455565 !important;
+            }
+
+            .interactions-head-cell {
+                background-color: #334454 !important;
+            }
+
+            .icon-dark-light {
+                filter: brightness(0) invert(0.88) !important;
+            }
+
+            .icon-dark-bright {
+                filter: brightness(1.85) saturate(0.9) !important;
+            }
+        }
+    </style>
 </head>
-<body style="margin:0;padding:0;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f6f8;padding:32px 16px;">
+<body id="body" class="outer-bg" style="margin:0;padding:0;background-color:#f6f7f9;font-family:'Segoe UI',Arial,sans-serif;color:#334155;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="outer-bg" style="width:100%;background-color:#f6f7f9;border-collapse:collapse;">
         <tr>
-            <td align="center">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
-                    <!-- Header -->
+            <td align="center" class="outer-wrap" style="padding:24px 12px 34px 12px;">
+                <!--[if mso]>
+                <table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;">
                     <tr>
-                        <td style="background-color:#164a6c;background:linear-gradient(135deg,#164a6c 0%,#246d91 100%);padding:26px 32px;">
-                            <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#bae6fd;">
-                                {{ $appName }}
-                            </p>
-                            <h1 style="margin:0;font-size:20px;line-height:1.3;font-weight:600;color:#ffffff;">
-                                Relatório de Controle Químico
-                            </h1>
-                            <p style="margin:6px 0 0 0;font-size:13px;color:#e0f2fe;">
-                                {{ $teamName }}
-                            </p>
+                        <td>
+                <![endif]-->
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="email-card" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #dce4eb;border-radius:7px;border-collapse:separate;border-spacing:0;overflow:hidden;color:#334155;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;">
+                    <!-- Cabeçalho institucional -->
+                    <tr>
+                        <td class="email-header-cell" style="background-color:#19394f;color:#ffffff;padding:12px 24px;">
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                <tr>
+                                    <td align="left" valign="middle" class="consucal-wordmark" style="font-family:'Segoe UI',Arial,sans-serif;font-size:24px;font-weight:600;letter-spacing:0.25px;color:#ffffff;line-height:1.15;white-space:nowrap;">
+                                        CONSUCAL
+                                    </td>
+                                    <td align="right" valign="middle">
+                                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right" style="border-collapse:collapse;">
+                                            <tr>
+                                                <td class="siac-cell" align="left" valign="middle" style="border-left:1px solid #536f82;padding-left:20px;text-align:left;line-height:1.05;">
+                                                    <div class="siac-wordmark" style="font-family:'Segoe UI',Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;line-height:1.05;">SIAC</div>
+                                                    <div style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;font-weight:400;color:#b7cbd9;line-height:1.2;margin-top:2px;">Relatórios</div>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>
                         </td>
                     </tr>
 
-                    <!-- Body -->
+                    <!-- Identificação do relatório e cliente -->
                     <tr>
-                        <td style="padding:28px 32px 24px 32px;">
-                            <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#0f172a;">
-                                Olá, <strong>{{ $recipientName }}</strong>!
+                        <td class="details-top-cell" style="background-color:#f5f7f9;padding:18px 24px 14px 24px;">
+                            <h2 class="report-heading" style="margin:0 0 12px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:20px;font-weight:600;line-height:1.25;color:#19394f;overflow-wrap:break-word;">
+                                {{ $reportTitle }}
+                            </h2>
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                <tr>
+                                    <td class="client-accent" valign="middle" style="border-left:3px solid #19394f;padding:2px 0 2px 10px;">
+                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                            <tr>
+                                                <td width="31" valign="middle" style="width:31px;padding:0 9px 0 0;vertical-align:middle;">
+                                                    <img class="icon-dark-bright" src="{{ $iconSrc('industry') }}" width="22" height="22" alt="" style="display:block;border:0;width:22px;height:22px;">
+                                                </td>
+                                                <td valign="middle" class="client-label" style="font-family:'Segoe UI',Arial,sans-serif;font-size:16px;font-weight:600;line-height:1.35;color:#19394f;overflow-wrap:break-word;">
+                                                    {{ $clientBodyLabel }}
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+
+                    <!-- Faixa de data de referência e modalidade -->
+                    <tr>
+                        <td class="date-band-cell" style="background-color:#eef2f6;border-top:1px solid #dce4eb;border-bottom:1px solid #dce4eb;padding:12px 24px 16px 24px;">
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                <tr>
+                                    <td class="date-cell" align="left" valign="middle">
+                                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+                                            <tr>
+                                                <td valign="middle" style="padding:0 11px 0 0;">
+                                                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="calendar-box" style="width:36px;height:36px;background-color:#e7edf2;border-radius:6px;border-collapse:separate;">
+                                                        <tr>
+                                                            <td align="center" valign="middle" style="width:36px;height:36px;text-align:center;vertical-align:middle;">
+                                                                <img class="icon-dark-light" src="{{ $iconSrc('calendar') }}" width="22" height="22" alt="" style="display:block;border:0;width:22px;height:22px;margin:0 auto;">
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                </td>
+                                                <td valign="middle" style="text-align:left;">
+                                                    <div class="muted-text" style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;line-height:1.25;color:#64748b;">
+                                                        Data de referência
+                                                    </div>
+                                                    <div class="date-value" style="font-family:'Segoe UI',Arial,sans-serif;font-size:19px;font-weight:700;line-height:1.25;color:#19394f;">
+                                                        {{ $dateReference }}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                    <td class="status-cell" align="right" valign="middle">
+                                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="status-pill status-{{ $emailType }}" style="display:inline-table;background-color:{{ $statusColors['background'] }};border-radius:4px;border-collapse:separate;">
+                                            <tr>
+                                                <td valign="middle" style="padding:4px 0 4px 9px;vertical-align:middle;">
+                                                    <img class="icon-dark-bright" src="{{ $iconSrc($statusIcon) }}" width="15" height="15" alt="" style="display:block;border:0;width:15px;height:15px;">
+                                                </td>
+                                                <td valign="middle" class="status-text" style="padding:4px 9px 4px 6px;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:600;line-height:1.25;color:{{ $statusColors['color'] }};white-space:nowrap;">
+                                                    {{ $statusLabel }}
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+
+                    <!-- Corpo principal -->
+                    <tr>
+                        <td class="email-body-cell" style="background-color:#ffffff;padding:21px 24px 20px 24px;">
+                            <p class="body-text" style="margin:0 0 14px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155;">
+                                Olá, {{ $recipientFirstName }}.
+                            </p>
+                            <p class="body-text" style="margin:0 0 14px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155;">
+                                {{ $bodyIntro }}
                             </p>
 
-                            @if ($interactions !== [])
-                                <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#475569;">
-                                    Há novas interações registradas no relatório de <strong>{{ $teamName }}</strong> referente a <strong>{{ $dateReference }}</strong>.
-                                </p>
-                            @else
-                                <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#475569;">
-                                    O relatório de controle químico de <strong>{{ $teamName }}</strong> referente a <strong>{{ $dateReference }}</strong> já está disponível para consulta.
-                                </p>
+                            @if ($emailType === 'comment' && $interactionGroups !== [])
+                                <!-- Bloco de comentários -->
+                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="interactions-box" style="width:100%;border:1px solid #d3dfe7;border-radius:7px;border-collapse:separate;border-spacing:0;overflow:hidden;margin:18px 0 0 0;">
+                                    <tr>
+                                        <td class="interactions-head-cell" style="background-color:#edf2f6;padding:10px 13px;">
+                                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                                <tr>
+                                                    <td class="interactions-title-cell" align="left" valign="middle">
+                                                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+                                                            <tr>
+                                                                <td valign="middle" style="padding:0 8px 0 0;">
+                                                                    <img class="icon-dark-light" src="{{ $iconSrc('comments-head') }}" width="15" height="15" alt="" style="display:block;border:0;width:15px;height:15px;">
+                                                                </td>
+                                                                <td valign="middle" class="title-text" style="font-family:'Segoe UI',Arial,sans-serif;font-size:14px;font-weight:600;line-height:1.3;color:#19394f;">
+                                                                    Novos comentários
+                                                                </td>
+                                                            </tr>
+                                                        </table>
+                                                    </td>
+                                                    <td class="interactions-count-cell muted-text" align="right" valign="middle" style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;font-weight:400;line-height:1.3;color:#526677;white-space:nowrap;">
+                                                        {{ $interactionSummary }}
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                    </tr>
+
+                                    @foreach ($interactionGroups as $group)
+                                        <tr>
+                                            <td class="system-box-cell" style="padding:10px 13px;{{ $loop->first ? '' : 'border-top:1px solid #dce4eb;' }}">
+                                                <h3 class="title-text" style="margin:0 0 7px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;font-weight:600;line-height:1.3;color:#19394f;overflow-wrap:break-word;">
+                                                    {{ $group['system'] }}
+                                                </h3>
+
+                                                @foreach ($group['comments'] as $comment)
+                                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                                        <tr>
+                                                            <td width="24" valign="top" style="width:24px;padding:6px 9px 5px 0;vertical-align:top;">
+                                                                <img class="icon-dark-bright" src="{{ $iconSrc('user') }}" width="15" height="15" alt="" style="display:block;border:0;width:15px;height:15px;">
+                                                            </td>
+                                                            <td valign="top" style="padding:5px 0;vertical-align:top;">
+                                                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                                                    <tr>
+                                                                        <td class="comment-person-cell" align="left" valign="middle" style="padding:0 8px 0 0;">
+                                                                            <div class="body-text" style="font-family:'Segoe UI',Arial,sans-serif;font-size:13px;font-weight:400;line-height:1.3;color:#334155;overflow-wrap:anywhere;">
+                                                                                {{ $comment['author'] }}
+                                                                            </div>
+                                                                            @if ($comment['organization'] !== '')
+                                                                                <div class="muted-text" style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;line-height:1.3;color:#64748b;margin-top:2px;overflow-wrap:anywhere;">
+                                                                                    {{ $comment['organization'] }}
+                                                                                </div>
+                                                                            @endif
+                                                                        </td>
+                                                                        @if ($comment['formatted_at'] !== '')
+                                                                            <td class="comment-time-cell muted-text" align="right" valign="middle" style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;line-height:1.3;color:#64748b;white-space:nowrap;">
+                                                                                {{ $comment['formatted_at'] }}
+                                                                            </td>
+                                                                        @endif
+                                                                    </tr>
+                                                                </table>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                @endforeach
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </table>
                             @endif
 
-                            <!-- Summary Card -->
-                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:22px;">
+                            <!-- Módulo de acesso -->
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="access-module" style="width:100%;border:1px solid #d3dfe7;border-radius:8px;border-collapse:separate;border-spacing:0;background-color:#ffffff;margin:19px 0 20px 0;">
                                 <tr>
-                                    <td style="padding:14px 18px;">
-                                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                                    <td class="access-module-inner" style="padding:9px;">
+                                        <!-- Botão único de acesso -->
+                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;margin:0 0 9px 0;">
                                             <tr>
-                                                <td style="padding:3px 0;font-size:12px;color:#64748b;width:42%;">Unidade / Cliente</td>
-                                                <td style="padding:3px 0;font-size:13px;font-weight:600;color:#0f172a;">{{ $teamName }}</td>
+                                                <td class="access-btn-cell" style="background-color:#19394f;border-radius:5px;">
+                                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                                                        <tr>
+                                                            <td width="47" align="left" valign="middle" style="width:47px;padding:11px 12px 11px 14px;">
+                                                                <a href="{{ $actionUrl }}" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;border:0;">
+                                                                    <img src="{{ $iconSrc('document-white') }}" width="21" height="21" alt="" style="display:block;border:0;width:21px;height:21px;">
+                                                                </a>
+                                                            </td>
+                                                            <td align="left" valign="middle" style="padding:0;">
+                                                                <a href="{{ $actionUrl }}" target="_blank" rel="noopener noreferrer" style="display:block;padding:11px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;font-weight:600;line-height:22px;color:#ffffff;text-decoration:none;">
+                                                                    Acessar relatório
+                                                                </a>
+                                                            </td>
+                                                            <td width="47" align="right" valign="middle" style="width:47px;padding:11px 14px 11px 12px;">
+                                                                <a href="{{ $actionUrl }}" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;border:0;">
+                                                                    <img src="{{ $iconSrc('arrow-white') }}" width="21" height="21" alt="" style="display:block;border:0;width:21px;height:21px;margin-left:auto;">
+                                                                </a>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                </td>
                                             </tr>
+                                        </table>
+
+                                        <!-- Faixa informativa de funcionalidades (não clicável) -->
+                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="features-wrap" style="width:100%;border-top:1px solid #e5ebef;border-collapse:collapse;">
                                             <tr>
-                                                <td style="padding:3px 0;font-size:12px;color:#64748b;">Data de referência</td>
-                                                <td style="padding:3px 0;font-size:13px;font-weight:600;color:#0f172a;">{{ $dateReference }}</td>
+                                                <td style="padding:13px 0 7px 0;">
+                                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="features-table" style="width:100%;table-layout:fixed;border-collapse:collapse;">
+                                                        <tr>
+                                                            <td width="25%" align="center" valign="top" class="feature-cell feature-cell-1" style="width:25%;padding:0 4px;text-align:center;vertical-align:top;">
+                                                                <img class="icon-dark-bright" src="{{ $iconSrc('feature-results') }}" width="24" height="24" alt="" style="display:block;border:0;width:24px;height:24px;margin:0 auto 6px auto;">
+                                                                <span class="feature-label" style="display:block;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:600;line-height:1.3;color:#526f84;overflow-wrap:break-word;">Resultados</span>
+                                                            </td>
+                                                            <td width="25%" align="center" valign="top" class="feature-cell feature-cell-2" style="width:25%;padding:0 4px;text-align:center;vertical-align:top;border-left:1px solid #e0e7ed;">
+                                                                <img class="icon-dark-bright" src="{{ $iconSrc('feature-charts') }}" width="24" height="24" alt="" style="display:block;border:0;width:24px;height:24px;margin:0 auto 6px auto;">
+                                                                <span class="feature-label" style="display:block;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:600;line-height:1.3;color:#526f84;overflow-wrap:break-word;">Gráficos</span>
+                                                            </td>
+                                                            <td width="25%" align="center" valign="top" class="feature-cell feature-cell-3" style="width:25%;padding:0 4px;text-align:center;vertical-align:top;border-left:1px solid #e0e7ed;">
+                                                                <img class="icon-dark-bright" src="{{ $iconSrc('feature-evaluation') }}" width="24" height="24" alt="" style="display:block;border:0;width:24px;height:24px;margin:0 auto 6px auto;">
+                                                                <span class="feature-label" style="display:block;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:600;line-height:1.3;color:#526f84;overflow-wrap:break-word;">Avaliação Técnica</span>
+                                                            </td>
+                                                            <td width="25%" align="center" valign="top" class="feature-cell feature-cell-4" style="width:25%;padding:0 4px;text-align:center;vertical-align:top;border-left:1px solid #e0e7ed;">
+                                                                <img class="icon-dark-bright" src="{{ $iconSrc('feature-interactions') }}" width="24" height="24" alt="" style="display:block;border:0;width:24px;height:24px;margin:0 auto 6px auto;">
+                                                                <span class="feature-label" style="display:block;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:600;line-height:1.3;color:#526f84;overflow-wrap:break-word;">Interações</span>
+                                                            </td>
+                                                        </tr>
+                                                    </table>
+                                                </td>
                                             </tr>
-                                            @if ($issuerName)
-                                                <tr>
-                                                    <td style="padding:3px 0;font-size:12px;color:#64748b;">Emitido por</td>
-                                                    <td style="padding:3px 0;font-size:13px;font-weight:600;color:#0f172a;">{{ $issuerName }}</td>
-                                                </tr>
-                                            @endif
                                         </table>
                                     </td>
                                 </tr>
                             </table>
 
-                            @if ($interactions !== [])
-                                <!-- Interactions Box -->
-                                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;margin-bottom:24px;">
-                                    <tr>
-                                        <td style="padding:14px 18px;">
-                                            <p style="margin:0 0 10px 0;font-size:12px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#0369a1;">
-                                                Novas interações registradas
-                                            </p>
-                                            @foreach ($interactions as $interaction)
-                                                <div style="margin-bottom:{{ $loop->last ? '0' : '10px' }};padding-bottom:{{ $loop->last ? '0' : '10px' }};border-bottom:{{ $loop->last ? 'none' : '1px solid #e0f2fe' }};">
-                                                    <p style="margin:0 0 3px 0;font-size:12px;font-weight:600;color:#0f172a;">
-                                                        {{ $interaction['system'] }}
-                                                        <span style="font-weight:400;color:#64748b;">· {{ $interaction['author'] }}</span>
-                                                    </p>
-                                                    <p style="margin:0;font-size:13px;line-height:1.5;color:#334155;">
-                                                        {{ $interaction['body'] }}
-                                                    </p>
-                                                </div>
-                                            @endforeach
-                                        </td>
-                                    </tr>
-                                </table>
-                            @endif
-
-                            <!-- CTA Button -->
-                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:6px 0 22px 0;">
-                                <tr>
-                                    <td align="center">
-                                        <a href="{{ $actionUrl }}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#164a6c;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;padding:12px 28px;border-radius:8px;">
-                                            Acessar relatório
-                                        </a>
-                                    </td>
-                                </tr>
-                            </table>
-
-                            <p style="margin:0 0 12px 0;font-size:12px;line-height:1.5;color:#64748b;">
-                                Este link é individual e identifica seu acesso e seus comentários no relatório. Não compartilhe este endereço com terceiros.
+                            <!-- Encerramento e assinatura -->
+                            <p class="body-text" style="margin:0 0 10px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155;">
+                                Permanecemos à disposição para esclarecimentos.
                             </p>
-
-                            <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;word-break:break-all;">
-                                Se o botão acima não funcionar, copie e cole este endereço no navegador:<br>
-                                <a href="{{ $actionUrl }}" style="color:#164a6c;text-decoration:underline;">{{ $actionUrl }}</a>
-                            </p>
+                            <div class="title-text" style="margin:2px 0 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;font-weight:600;line-height:1.4;color:#19394f;">
+                                Equipe Técnica Consucal
+                            </div>
                         </td>
                     </tr>
 
-                    <!-- Footer -->
+                    <!-- Rodapé -->
                     <tr>
-                        <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 32px;text-align:center;">
-                            <p style="margin:0;font-size:11px;color:#94a3b8;">
-                                Enviado automaticamente por {{ $appName }} · {{ $teamName }}
+                        <td class="email-foot-cell" align="center" style="background-color:#f5f7f9;border-top:1px solid #dce4eb;padding:13px 24px 14px 24px;text-align:center;">
+                            <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 5px auto;border-collapse:collapse;">
+                                <tr>
+                                    <td valign="middle" style="padding:0 6px 0 0;">
+                                        <img class="icon-dark-bright" src="{{ $iconSrc('shield') }}" width="14" height="14" alt="" style="display:block;border:0;width:14px;height:14px;">
+                                    </td>
+                                    <td valign="middle" class="muted-text" style="font-family:'Segoe UI',Arial,sans-serif;font-size:12px;font-weight:700;line-height:1.3;color:#64748b;">
+                                        Consucal · SIAC
+                                    </td>
+                                </tr>
+                            </table>
+                            <p class="muted-text" style="margin:0;font-family:'Segoe UI',Arial,sans-serif;font-size:11px;line-height:1.45;color:#64748b;">
+                                O link de acesso ao relatório é exclusivo do destinatário e não deve ser compartilhado.
                             </p>
                         </td>
                     </tr>
                 </table>
+                <!--[if mso]>
+                        </td>
+                    </tr>
+                </table>
+                <![endif]-->
             </td>
         </tr>
     </table>
