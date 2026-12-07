@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { Head, router, setLayoutProps } from '@inertiajs/vue3';
 import {
+    AlertTriangle,
     ArrowLeft,
     ArrowRight,
-    List,
+    // List,
     Loader2,
     Mail,
     PanelLeft,
     PanelLeftOpen,
+    Save,
+    Trash2,
+    X,
 } from '@lucide/vue';
+import { onClickOutside } from '@vueuse/core';
 import {
     computed,
     nextTick,
@@ -503,13 +508,27 @@ const chart = ref<{ open: boolean; url: string; title: string }>({
     title: '',
 });
 
-const LAYOUT_MODE_KEY = 'consucal-report-layout-mode';
+// const LAYOUT_MODE_KEY = 'consucal-report-layout-mode';
 const NAV_OPEN_KEY = 'consucal-report-nav-open';
 
-const layoutMode = ref<'sequence' | 'lateral'>('sequence');
+const layoutMode = ref<'sequence' | 'lateral'>('lateral');
 const navOpen = ref(true);
 const activeNavSystemId = ref<number | null>(null);
 const lateralSystemId = ref<number | null>(null);
+const activeLateralSectionRef = ref<InstanceType<
+    typeof ReportSystemSection
+> | null>(null);
+const unsavedSwitchPopoverRef = ref<HTMLElement | null>(null);
+const isSavingBeforeSwitch = ref(false);
+const pendingSystemSwitch = ref<{
+    targetSystemId: number;
+    currentSystemId: number;
+    currentSystemName: string;
+    targetSystemName: string;
+    openSectionAfter?: boolean;
+    top: number;
+    left: number;
+} | null>(null);
 const displaySignal = ref<{
     seq: number;
     mode: 'editor' | 'both' | 'close';
@@ -541,30 +560,31 @@ const activeLateralSystem = computed(() => {
     return list[activeLateralIndex.value];
 });
 
-function setLayoutMode(nextMode: 'sequence' | 'lateral'): void {
-    if (nextMode === layoutMode.value) {
-        return;
-    }
-
-    layoutMode.value = nextMode;
-
-    try {
-        sessionStorage.setItem(LAYOUT_MODE_KEY, nextMode);
-    } catch {
-        // Ignore storage errors
-    }
-
-    if (nextMode === 'lateral') {
-        const candidateId =
-            activeNavSystemId.value &&
-            sortedSections.value.some((s) => s.id === activeNavSystemId.value)
-                ? activeNavSystemId.value
-                : (sortedSections.value[0]?.id ?? null);
-        lateralSystemId.value = candidateId;
-        activeNavSystemId.value = candidateId;
-        navOpen.value = !window.matchMedia('(max-width: 1023px)').matches;
-    }
-}
+// Temporariamente desabilitado: mantendo apenas "Navegação lateral" como padrão.
+// function setLayoutMode(nextMode: 'sequence' | 'lateral'): void {
+//     if (nextMode === layoutMode.value) {
+//         return;
+//     }
+//
+//     layoutMode.value = nextMode;
+//
+//     try {
+//         sessionStorage.setItem(LAYOUT_MODE_KEY, nextMode);
+//     } catch {
+//         // Ignore storage errors
+//     }
+//
+//     if (nextMode === 'lateral') {
+//         const candidateId =
+//             activeNavSystemId.value &&
+//             sortedSections.value.some((s) => s.id === activeNavSystemId.value)
+//                 ? activeNavSystemId.value
+//                 : (sortedSections.value[0]?.id ?? null);
+//         lateralSystemId.value = candidateId;
+//         activeNavSystemId.value = candidateId;
+//         navOpen.value = !window.matchMedia('(max-width: 1023px)').matches;
+//     }
+// }
 
 function setNavOpen(open: boolean): void {
     navOpen.value = open;
@@ -578,33 +598,67 @@ function setNavOpen(open: boolean): void {
     }
 }
 
-function canLeaveCurrentLateralEditor(): boolean {
+function hasUnsavedChangesInActiveLateral(): boolean {
     const current = activeLateralSystem.value;
 
-    if (!current || !editingSystems[current.id]) {
-        return true;
+    if (!current) {
+        return false;
     }
 
-    return window.confirm(
-        `Existem alterações em edição em "${current.name}". Deseja sair desta edição e trocar de sistema?`,
-    );
+    return Boolean(editingSystems[current.id] && dirtySystems[current.id]);
 }
 
-function selectLateralSystem(systemId: number): void {
-    if (systemId === activeLateralSystem.value?.id) {
-        if (window.matchMedia('(max-width: 1023px)').matches) {
-            navOpen.value = false;
+function resolveSwitchPopoverPosition(
+    anchorEl?: HTMLElement | null,
+    targetSystemId?: number,
+): { top: number; left: number } {
+    const popoverWidth = 340;
+    const popoverHeight = 180;
+    const margin = 12;
+
+    let top = 120;
+    let left = Math.max(margin, (window.innerWidth - popoverWidth) / 2);
+
+    if (anchorEl) {
+        const rect = anchorEl.getBoundingClientRect();
+
+        if (rect.width > 0 && rect.height > 0) {
+            top = rect.bottom + 8;
+            left = rect.right - popoverWidth;
         }
+    } else if (targetSystemId !== undefined) {
+        const navItem = document.querySelector<HTMLElement>(
+            `[data-nav-system-id="${targetSystemId}"]`,
+        );
+        const rect = navItem?.getBoundingClientRect();
 
-        return;
+        if (rect && rect.width > 0 && rect.height > 0) {
+            if (rect.right + 10 + popoverWidth + margin <= window.innerWidth) {
+                top = rect.top;
+                left = rect.right + 10;
+            } else {
+                top = rect.bottom + 8;
+                left = rect.left;
+            }
+        }
     }
 
-    if (!canLeaveCurrentLateralEditor()) {
-        return;
-    }
+    return {
+        top: Math.max(
+            margin,
+            Math.min(top, window.innerHeight - popoverHeight - margin),
+        ),
+        left: Math.max(
+            margin,
+            Math.min(left, window.innerWidth - popoverWidth - margin),
+        ),
+    };
+}
 
+function performLateralSystemSwitch(systemId: number): void {
     if (activeLateralSystem.value) {
         editingSystems[activeLateralSystem.value.id] = false;
+        dirtySystems[activeLateralSystem.value.id] = false;
     }
 
     lateralSystemId.value = systemId;
@@ -615,7 +669,99 @@ function selectLateralSystem(systemId: number): void {
     }
 }
 
-function navigateLateralStep(delta: -1 | 1): void {
+function selectLateralSystem(
+    systemId: number,
+    options?: { anchorEl?: HTMLElement | null; openSectionAfter?: boolean },
+): boolean {
+    if (systemId === activeLateralSystem.value?.id) {
+        pendingSystemSwitch.value = null;
+
+        if (window.matchMedia('(max-width: 1023px)').matches) {
+            navOpen.value = false;
+        }
+
+        return true;
+    }
+
+    if (hasUnsavedChangesInActiveLateral() && activeLateralSystem.value) {
+        const current = activeLateralSystem.value;
+        const target = sortedSections.value.find((s) => s.id === systemId);
+        const position = resolveSwitchPopoverPosition(
+            options?.anchorEl,
+            systemId,
+        );
+
+        pendingSystemSwitch.value = {
+            targetSystemId: systemId,
+            currentSystemId: current.id,
+            currentSystemName: getCombinedTitle(current),
+            targetSystemName: target
+                ? getCombinedTitle(target)
+                : 'outro sistema',
+            openSectionAfter: options?.openSectionAfter,
+            top: position.top,
+            left: position.left,
+        };
+
+        return false;
+    }
+
+    pendingSystemSwitch.value = null;
+    performLateralSystemSwitch(systemId);
+
+    return true;
+}
+
+function cancelPendingSystemSwitch(): void {
+    if (isSavingBeforeSwitch.value) {
+        return;
+    }
+
+    pendingSystemSwitch.value = null;
+}
+
+async function discardAndSwitchSystem(): Promise<void> {
+    if (!pendingSystemSwitch.value || isSavingBeforeSwitch.value) {
+        return;
+    }
+
+    const { targetSystemId, openSectionAfter } = pendingSystemSwitch.value;
+    pendingSystemSwitch.value = null;
+    performLateralSystemSwitch(targetSystemId);
+
+    if (openSectionAfter) {
+        await completeFocusSystem(targetSystemId, true);
+    }
+}
+
+async function saveAndSwitchSystem(): Promise<void> {
+    if (!pendingSystemSwitch.value || isSavingBeforeSwitch.value) {
+        return;
+    }
+
+    const { targetSystemId, openSectionAfter } = pendingSystemSwitch.value;
+    isSavingBeforeSwitch.value = true;
+
+    try {
+        const saved =
+            (await activeLateralSectionRef.value?.saveCurrentEditor()) ?? false;
+
+        if (!saved) {
+            return;
+        }
+
+        pendingSystemSwitch.value = null;
+        performLateralSystemSwitch(targetSystemId);
+
+        if (openSectionAfter) {
+            await completeFocusSystem(targetSystemId, true);
+        }
+    } finally {
+        isSavingBeforeSwitch.value = false;
+    }
+}
+
+function navigateLateralStep(delta: -1 | 1, event?: MouseEvent): void {
     const list = sortedSections.value;
     const nextIndex = activeLateralIndex.value + delta;
 
@@ -623,7 +769,9 @@ function navigateLateralStep(delta: -1 | 1): void {
         return;
     }
 
-    selectLateralSystem(list[nextIndex].id);
+    selectLateralSystem(list[nextIndex].id, {
+        anchorEl: (event?.currentTarget as HTMLElement | null) ?? null,
+    });
 }
 
 function handleDisplayAll(mode: 'editor' | 'both' | 'close'): void {
@@ -951,11 +1099,7 @@ function addAgentSuggestions(suggestions: ConsolidatedSuggestion[]) {
     }
 }
 
-async function focusSystem(systemId: number, openSection = false) {
-    if (layoutMode.value === 'lateral') {
-        selectLateralSystem(systemId);
-    }
-
+async function completeFocusSystem(systemId: number, openSection = false) {
     if (openSection) {
         focusSignals[systemId] = { seq: ++signalCounter };
     }
@@ -971,6 +1115,20 @@ async function focusSystem(systemId: number, openSection = false) {
             highlightedSystemId.value = null;
         }
     }, 2400);
+}
+
+async function focusSystem(systemId: number, openSection = false) {
+    if (layoutMode.value === 'lateral') {
+        const switched = selectLateralSystem(systemId, {
+            openSectionAfter: openSection,
+        });
+
+        if (!switched) {
+            return;
+        }
+    }
+
+    await completeFocusSystem(systemId, openSection);
 }
 
 async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
@@ -1157,23 +1315,38 @@ function handleSystemDirtyChange(systemId: number, dirty: boolean): void {
     dirtySystems[systemId] = dirty;
 }
 
+function handleWorkspaceKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && pendingSystemSwitch.value) {
+        cancelPendingSystemSwitch();
+    }
+}
+
+onClickOutside(unsavedSwitchPopoverRef, () => {
+    if (pendingSystemSwitch.value) {
+        cancelPendingSystemSwitch();
+    }
+});
+
 onMounted(() => {
     const isNarrow = window.matchMedia('(max-width: 1023px)').matches;
 
     try {
-        const storedMode = sessionStorage.getItem(LAYOUT_MODE_KEY);
+        // Temporariamente fixado em "Navegação lateral" sem leitura de sessionStorage.
+        // const storedMode = sessionStorage.getItem(LAYOUT_MODE_KEY);
+        //
+        // if (storedMode === 'lateral' || storedMode === 'sequence') {
+        //     layoutMode.value = storedMode;
+        // }
+        layoutMode.value = 'lateral';
 
-        if (storedMode === 'lateral' || storedMode === 'sequence') {
-            layoutMode.value = storedMode;
-        }
-
-        const storedNav = sessionStorage.getItem(NAV_OPEN_KEY);
-
-        if (storedNav !== null && layoutMode.value === 'sequence') {
-            navOpen.value = storedNav === 'true' && !isNarrow;
-        } else {
-            navOpen.value = !isNarrow;
-        }
+        // const storedNav = sessionStorage.getItem(NAV_OPEN_KEY);
+        //
+        // if (storedNav !== null && layoutMode.value === 'sequence') {
+        //     navOpen.value = storedNav === 'true' && !isNarrow;
+        // } else {
+        //     navOpen.value = !isNarrow;
+        // }
+        navOpen.value = !isNarrow;
     } catch {
         navOpen.value = !isNarrow;
     }
@@ -1183,6 +1356,7 @@ onMounted(() => {
 
     window.addEventListener('scroll', queueScrollSync, { passive: true });
     window.addEventListener('resize', queueScrollSync, { passive: true });
+    document.addEventListener('keydown', handleWorkspaceKeydown);
 
     sections.value
         .filter((system) => system.item?.show_data_results)
@@ -1192,6 +1366,7 @@ onMounted(() => {
 onUnmounted(() => {
     window.removeEventListener('scroll', queueScrollSync);
     window.removeEventListener('resize', queueScrollSync);
+    document.removeEventListener('keydown', handleWorkspaceKeydown);
 });
 </script>
 
@@ -1242,7 +1417,7 @@ onUnmounted(() => {
                 @finish="finish"
             />
 
-            <!-- Layout dos Blocos -->
+            <!-- Layout dos Blocos (oculto temporariamente; padrão fixo em "Navegação lateral")
             <section
                 aria-label="Layout dos Blocos"
                 class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-2xs"
@@ -1294,6 +1469,7 @@ onUnmounted(() => {
                     </button>
                 </div>
             </section>
+            -->
 
             <!-- Expandir navegação quando minimizada em sequência ou no modo lateral mobile -->
             <div
@@ -1387,21 +1563,23 @@ onUnmounted(() => {
                             </span>
                             <button
                                 type="button"
+                                data-test="lateral-prev-system"
                                 :disabled="activeLateralIndex <= 0"
                                 class="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
-                                @click="navigateLateralStep(-1)"
+                                @click="navigateLateralStep(-1, $event)"
                             >
                                 <ArrowLeft class="size-3.5" />
                                 <span>Anterior</span>
                             </button>
                             <button
                                 type="button"
+                                data-test="lateral-next-system"
                                 :disabled="
                                     activeLateralIndex >=
                                     sortedSections.length - 1
                                 "
                                 class="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
-                                @click="navigateLateralStep(1)"
+                                @click="navigateLateralStep(1, $event)"
                             >
                                 <span>Próximo</span>
                                 <ArrowRight class="size-3.5" />
@@ -1411,6 +1589,7 @@ onUnmounted(() => {
 
                     <ReportSystemSection
                         v-if="activeLateralSystem"
+                        ref="activeLateralSectionRef"
                         :key="`lateral-${activeLateralSystem.id}`"
                         :system="activeLateralSystem"
                         :grouped-children="
@@ -1619,5 +1798,97 @@ onUnmounted(() => {
                 </DialogFooter>
             </DialogContent>
         </Dialog>
+
+        <!-- Popover de confirmação ao trocar de sistema com alterações não salvas -->
+        <Teleport to="body">
+            <div
+                v-if="pendingSystemSwitch"
+                ref="unsavedSwitchPopoverRef"
+                role="alertdialog"
+                aria-labelledby="unsaved-switch-popover-title"
+                aria-describedby="unsaved-switch-popover-desc"
+                data-test="unsaved-switch-popover"
+                class="fixed z-[90] w-[min(340px,calc(100vw-24px))] rounded-xl border border-amber-300/90 bg-popover p-3.5 text-popover-foreground shadow-xl ring-1 ring-amber-500/20 dark:border-amber-700/80"
+                :style="{
+                    top: `${pendingSystemSwitch.top}px`,
+                    left: `${pendingSystemSwitch.left}px`,
+                }"
+            >
+                <div class="flex items-start gap-2.5">
+                    <span
+                        class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300"
+                    >
+                        <AlertTriangle class="size-4" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-start justify-between gap-2">
+                            <h3
+                                id="unsaved-switch-popover-title"
+                                class="text-xs font-semibold text-foreground"
+                            >
+                                Conteúdo não salvo
+                            </h3>
+                            <button
+                                type="button"
+                                aria-label="Fechar aviso"
+                                data-test="unsaved-switch-cancel"
+                                :disabled="isSavingBeforeSwitch"
+                                class="-mt-0.5 -mr-1 rounded-md p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
+                                @click="cancelPendingSystemSwitch"
+                            >
+                                <X class="size-3.5" />
+                            </button>
+                        </div>
+                        <p
+                            id="unsaved-switch-popover-desc"
+                            class="mt-1 text-[11.5px] leading-relaxed text-muted-foreground"
+                        >
+                            O conteúdo de
+                            <strong class="font-semibold text-foreground">
+                                {{ pendingSystemSwitch.currentSystemName }}
+                            </strong>
+                            ainda não foi salvo. Salve ou descarte antes de
+                            trocar para
+                            <strong class="font-semibold text-foreground">
+                                {{
+                                    pendingSystemSwitch.targetSystemName
+                                }} </strong
+                            >.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="mt-3 flex items-center justify-end gap-2">
+                    <button
+                        type="button"
+                        data-test="unsaved-switch-discard"
+                        :disabled="isSavingBeforeSwitch"
+                        class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                        @click="discardAndSwitchSystem"
+                    >
+                        <Trash2 class="size-3.5" />
+                        <span>Descartar</span>
+                    </button>
+                    <button
+                        type="button"
+                        data-test="unsaved-switch-save"
+                        :disabled="isSavingBeforeSwitch"
+                        class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50"
+                        @click="saveAndSwitchSystem"
+                    >
+                        <Loader2
+                            v-if="isSavingBeforeSwitch"
+                            class="size-3.5 animate-spin"
+                        />
+                        <Save v-else class="size-3.5" />
+                        <span>{{
+                            isSavingBeforeSwitch
+                                ? 'Salvando...'
+                                : 'Salvar e trocar'
+                        }}</span>
+                    </button>
+                </div>
+            </div>
+        </Teleport>
     </div>
 </template>

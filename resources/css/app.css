@@ -419,3 +419,27 @@
         break-inside: avoid;
     }
 }
+
+/* Tipografia e espaçamento equivalentes entre editor, preview e visualização de relatórios */
+.report-rich-text {
+    line-height: 1.75;
+}
+
+.report-rich-text p,
+.report-rich-text ul,
+.report-rich-text ol,
+.report-rich-text blockquote {
+    margin-bottom: 0.5em;
+}
+
+.report-rich-text > :last-child {
+    margin-bottom: 0;
+}
+
+.report-rich-text p:empty {
+    min-height: 1.75em;
+}
+
+.report-rich-text li + li {
+    margin-top: 0.25em;
+}

@@ -233,7 +233,7 @@ const editor = useEditor({
     content: '<p></p>',
     editorProps: {
         attributes: {
-            class: 'min-h-72 max-w-none px-4 py-3 text-sm focus:outline-none',
+            class: 'report-rich-text min-h-72 max-w-none px-4 py-3 text-sm focus:outline-none',
             'data-test': 'report-editor-content',
         },
         handlePaste: (view, event) => {
@@ -861,6 +861,10 @@ onBeforeUnmount(() => {
     if (isDirty.value) {
         emit('dirtyChange', false);
     }
+});
+
+defineExpose({
+    save,
 });
 </script>
 

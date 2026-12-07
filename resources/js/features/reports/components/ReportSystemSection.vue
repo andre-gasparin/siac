@@ -133,6 +133,9 @@ const selectedTargetSystemId = ref<number | ''>('');
 const groupPickerRef = ref<HTMLElement | null>(null);
 const groupButtonRef = ref<HTMLElement | null>(null);
 const groupSelectRef = ref<HTMLSelectElement | null>(null);
+const editorLauncherRef = ref<InstanceType<typeof ReportEditorLauncher> | null>(
+    null,
+);
 
 watch(
     () => props.isLateralMode,
@@ -208,9 +211,13 @@ watch(
     },
 );
 
-watch(isEditing, (editing) => {
-    emit('editingChange', props.system.id, editing);
-});
+watch(
+    isEditing,
+    (editing) => {
+        emit('editingChange', props.system.id, editing);
+    },
+    { immediate: true },
+);
 
 function handleEscapeKey(event: KeyboardEvent): void {
     if (event.key === 'Escape' && isGroupPickerOpen.value) {
@@ -388,6 +395,18 @@ function handleUngroupMember(member: SystemSection): void {
 
     emit('ungroupMember', member);
 }
+
+async function saveCurrentEditor(): Promise<boolean> {
+    if (!editorLauncherRef.value) {
+        return false;
+    }
+
+    return await editorLauncherRef.value.save();
+}
+
+defineExpose({
+    saveCurrentEditor,
+});
 </script>
 
 <template>
@@ -800,6 +819,7 @@ function handleUngroupMember(member: SystemSection): void {
                 <!-- Corpo das Considerações (Editor quando em edição; Preview quando salvo/fechado) -->
                 <div v-if="isEditing" class="min-w-0 p-3.5 lg:p-4">
                     <ReportEditorLauncher
+                        ref="editorLauncherRef"
                         :current-team="currentTeam"
                         :systems="systems"
                         :selected-system-ids="[system.id]"
@@ -821,7 +841,7 @@ function handleUngroupMember(member: SystemSection): void {
                 <div
                     v-else
                     data-test="system-comment-preview"
-                    class="min-w-0 p-3.5 lg:p-4"
+                    class="min-w-0 p-3.5 text-sm lg:p-4"
                 >
                     <ReportCommentContent
                         v-if="hasRenderableComment"

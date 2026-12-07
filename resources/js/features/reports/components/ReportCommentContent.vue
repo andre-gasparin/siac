@@ -283,7 +283,7 @@ watch(
         <template v-for="segment in segments" :key="segment.key">
             <div
                 v-if="segment.type === 'html'"
-                class="prose prose-sm dark:prose-invert max-w-none leading-relaxed text-foreground"
+                class="report-rich-text max-w-none text-foreground"
                 v-html="segment.html"
             />
             <div

@@ -1567,7 +1567,6 @@ function updateComment(
                             :style="{
                                 fontSize: `${preferences.technicalFont}px`,
                             }"
-                            class="leading-relaxed"
                         >
                             <ReportCommentContent
                                 :html="system.item.comment"
