@@ -412,7 +412,21 @@ function applyContent(
     html: string,
 ) {
     isApplyingContent.value = true;
-    editor.value?.commands.setContent(document ?? html ?? '<p></p>');
+
+    if (editor.value) {
+        if (document) {
+            try {
+                editor.value.commands.setContent(document, {
+                    errorOnInvalidContent: true,
+                });
+            } catch {
+                editor.value.commands.setContent(html || '<p></p>');
+            }
+        } else {
+            editor.value.commands.setContent(html || '<p></p>');
+        }
+    }
+
     nextTick(() => {
         isApplyingContent.value = false;
         isDirty.value = false;
@@ -675,10 +689,21 @@ function useHistorical(item: ReportHistoryItem, mode: 'append' | 'replace') {
         return;
     }
 
+    let contentToInsert: unknown = item.html;
+
+    if (item.document?.content) {
+        try {
+            editor.value.schema.nodeFromJSON(item.document);
+            contentToInsert = item.document.content;
+        } catch {
+            contentToInsert = item.html;
+        }
+    }
+
     editor.value
         .chain()
         .focus()
-        .insertContent(item.document?.content ?? item.html)
+        .insertContent(contentToInsert as string | Record<string, unknown>[])
         .run();
 }
 

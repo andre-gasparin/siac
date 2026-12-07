@@ -19,6 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
+        $isReportEditorUpdate = fn (Request $request): bool => $request->isMethod('PUT')
+            && $request->is('*/reports/editor');
+
+        $middleware->trimStrings(except: [$isReportEditorUpdate]);
+        $middleware->convertEmptyStringsToNull(except: [$isReportEditorUpdate]);
+
         $middleware->web(append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,

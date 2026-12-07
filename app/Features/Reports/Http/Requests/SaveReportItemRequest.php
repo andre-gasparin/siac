@@ -11,6 +11,13 @@ class SaveReportItemRequest extends FormRequest
         return (bool) $this->user()?->is_admin;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('expected_updated_at') === '') {
+            $this->merge(['expected_updated_at' => null]);
+        }
+    }
+
     /**
      * @return array<string, list<string>>
      */

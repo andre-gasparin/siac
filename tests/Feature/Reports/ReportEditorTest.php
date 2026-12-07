@@ -809,3 +809,134 @@ test('saving an empty consideration does not enable the system while saving only
             ->has('systems', 1)
             ->where('systems.0.id', $this->system->id));
 });
+
+test('editor preserves whitespace-only and padded text nodes when saving documents', function () {
+    $document = [
+        'type' => 'doc',
+        'content' => [
+            [
+                'type' => 'paragraph',
+                'content' => [
+                    ['type' => 'text', 'text' => 'Teste '],
+                    ['type' => 'reportIcon', 'attrs' => ['kind' => 'error']],
+                    ['type' => 'text', 'text' => ' '],
+                    ['type' => 'reportIcon', 'attrs' => ['kind' => 'error']],
+                    ['type' => 'text', 'text' => ' texto final'],
+                ],
+            ],
+        ],
+    ];
+
+    $html = '<p>Teste <span data-report-icon="error" class="report-icon report-icon-error">!</span> '
+        .'<span data-report-icon="error" class="report-icon report-icon-error">!</span> texto final</p>';
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.editor.update', $this->team), [
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+            'document' => $document,
+            'html' => $html,
+            'hide_data' => false,
+            'is_stopped' => false,
+            'expected_updated_at' => '',
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('item.document', $document);
+
+    $item = ReportItem::query()->firstOrFail();
+
+    expect($item->metadata['editor']['document'])->toBe($document);
+
+    $this->actingAs($this->admin)
+        ->getJson(route('reports.editor.show', [
+            'current_team' => $this->team,
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+        ]))
+        ->assertSuccessful()
+        ->assertJsonPath('item.document', $document);
+});
+
+test('editor falls back to null document when persisted metadata contains invalid text nodes', function () {
+    $report = Report::create([
+        'team_id' => $this->team->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Relatório 20/07/2026',
+        'date_reference' => '2026-07-20',
+        'status' => 'draft',
+    ]);
+
+    ReportItem::create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-07-20',
+        'comment' => '<p>Texto preservado no HTML</p>',
+        'metadata' => [
+            'editor' => [
+                'schema_version' => 1,
+                'document' => [
+                    'type' => 'doc',
+                    'content' => [
+                        [
+                            'type' => 'paragraph',
+                            'content' => [
+                                ['type' => 'text', 'text' => 'Texto'],
+                                ['type' => 'text', 'text' => null],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->actingAs($this->admin)
+        ->getJson(route('reports.editor.show', [
+            'current_team' => $this->team,
+            'date_reference' => '2026-07-20',
+            'system_id' => $this->system->id,
+        ]))
+        ->assertSuccessful()
+        ->assertJsonPath('item.document', null)
+        ->assertJsonPath('item.html', '<p>Texto preservado no HTML</p>');
+
+    $this->actingAs($this->admin)
+        ->getJson(route('reports.history.index', [
+            'current_team' => $this->team,
+            'system_id' => $this->system->id,
+            'before_date' => '2026-07-28',
+        ]))
+        ->assertSuccessful()
+        ->assertJsonPath('items.0.document', null)
+        ->assertJsonPath('items.0.html', '<p>Texto preservado no HTML</p>');
+});
+
+test('editor rejects documents containing invalid text nodes', function (mixed $invalidText) {
+    $invalidDoc = [
+        'type' => 'doc',
+        'content' => [
+            [
+                'type' => 'paragraph',
+                'content' => [
+                    ['type' => 'text', 'text' => $invalidText],
+                ],
+            ],
+        ],
+    ];
+
+    $this->actingAs($this->admin)
+        ->putJson(route('reports.editor.update', $this->team), [
+            'date_reference' => '2026-07-28',
+            'system_id' => $this->system->id,
+            'document' => $invalidDoc,
+            'html' => '<p>Texto</p>',
+            'hide_data' => false,
+            'is_stopped' => false,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('document');
+})->with([
+    'null text' => [null],
+    'empty text' => [''],
+]);

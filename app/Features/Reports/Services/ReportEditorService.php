@@ -495,7 +495,7 @@ PROMPT, ['timeout' => 25]);
             'id' => $item->id,
             'report_id' => $item->report_id,
             'parent_report_item_id' => $item->parent_report_item_id,
-            'document' => $root->metadata['editor']['document'] ?? null,
+            'document' => $this->validDocumentOrNull($root->metadata['editor']['document'] ?? null),
             'html' => $this->sanitizeHtml((string) ($root->comment ?? '')),
             'charts' => $team ? $this->reports->resolveItemCharts($team, $root) : [],
             'show_data_results' => $item->show_data_results,
@@ -513,7 +513,7 @@ PROMPT, ['timeout' => 25]);
         return [
             'id' => $item->id,
             'date_reference' => $item->report->date_reference?->format('Y-m-d'),
-            'document' => $item->metadata['editor']['document'] ?? null,
+            'document' => $this->validDocumentOrNull($item->metadata['editor']['document'] ?? null),
             'html' => $this->sanitizeHtml((string) $item->comment),
             'preview' => mb_substr(trim(strip_tags((string) $item->comment)), 0, 240),
         ];
@@ -633,6 +633,10 @@ PROMPT, ['timeout' => 25]);
             throw ValidationException::withMessages(['document' => 'O documento contém uma estrutura não permitida.']);
         }
 
+        if ($node['type'] === 'text' && (! is_string($node['text'] ?? null) || $node['text'] === '')) {
+            throw ValidationException::withMessages(['document' => 'O documento contém um nó de texto inválido.']);
+        }
+
         if ($node['type'] === 'reportChart') {
             $series = $node['attrs']['series'] ?? [];
 
@@ -648,6 +652,46 @@ PROMPT, ['timeout' => 25]);
 
             $this->validateNode($child, $depth + 1);
         }
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function validDocumentOrNull(mixed $document): ?array
+    {
+        if (! is_array($document) || ($document['type'] ?? null) !== 'doc') {
+            return null;
+        }
+
+        return $this->isValidDocumentNode($document, 0) ? $document : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $node
+     */
+    private function isValidDocumentNode(array $node, int $depth): bool
+    {
+        if ($depth > 30 || ! isset($node['type']) || ! in_array($node['type'], $this->allowedNodes, true)) {
+            return false;
+        }
+
+        if ($node['type'] === 'text' && (! is_string($node['text'] ?? null) || $node['text'] === '')) {
+            return false;
+        }
+
+        if (isset($node['content'])) {
+            if (! is_array($node['content'])) {
+                return false;
+            }
+
+            foreach ($node['content'] as $child) {
+                if (! is_array($child) || ! $this->isValidDocumentNode($child, $depth + 1)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
