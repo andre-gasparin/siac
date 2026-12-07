@@ -135,7 +135,9 @@ test('report chart builder follows V29 three-column workflow with series selecti
         ->assertSee('Nenhum gráfico selecionado')
         ->assertPresent('[data-test="period-days-15"]')
         ->assertPresent('[data-test="catalog-system-toggle"]')
-        ->assertNotPresent('[data-test="chart-parameter-option"]')
+        ->assertAttribute('[data-test="catalog-system-group"]:nth-of-type(1) [data-test="catalog-system-toggle"]', 'aria-expanded', 'true')
+        ->assertAttribute('[data-test="catalog-system-group"]:nth-of-type(2) [data-test="catalog-system-toggle"]', 'aria-expanded', 'false')
+        ->assertPresent('[data-test="chart-parameter-option"]')
         ->click('[data-test="expand-all-systems"]')
         ->assertPresent('[data-test="chart-parameter-option"]')
         ->assertPresent('[data-test="add-parameter-btn"]')
@@ -175,6 +177,8 @@ test('report chart builder follows V29 three-column workflow with series selecti
         ->click('[data-test="save-report"]')
         ->assertNotPresent('[data-test="save-report"]')
         ->assertPresent('[data-report-chart-node]')
+        ->assertPresent('[data-test="toggle-preview-chart-collapse"]')
+        ->assertAttribute('[data-test="toggle-preview-chart-collapse"]', 'aria-expanded', 'true')
         ->assertSee('Gráfico V29 Salvo')
         ->assertNoJavaScriptErrors();
 });

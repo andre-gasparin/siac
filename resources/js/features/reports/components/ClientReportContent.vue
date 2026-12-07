@@ -144,6 +144,10 @@ const createDefaultPreferences = (): ViewPreferences => ({
 });
 
 const preferences = ref<ViewPreferences>(createDefaultPreferences());
+const chartCollapseSignal = ref<{ seq: number; collapsed: boolean } | null>(
+    null,
+);
+let chartCollapseSeq = 0;
 const compactBlockIds = reactive<Record<number, boolean>>({});
 const tableOpenBySystem = reactive<Record<number, boolean>>({});
 const groupModeByBlock = reactive<Record<number, 'system' | 'parameter'>>({});
@@ -298,8 +302,16 @@ function setViewMode(mode: 'all' | 'none' | 'compact'): void {
     }
 }
 
+function setChartsCollapsed(collapsed: boolean): void {
+    chartCollapseSignal.value = {
+        seq: ++chartCollapseSeq,
+        collapsed,
+    };
+}
+
 function resetPreferences(): void {
     preferences.value = createDefaultPreferences();
+    setChartsCollapsed(false);
 
     for (const system of props.systems) {
         delete compactBlockIds[system.id];
@@ -1098,6 +1110,7 @@ function updateComment(
                     @update:preferences="(prefs) => (preferences = prefs)"
                     @update:tools-collapsed="setToolsCollapsed"
                     @set-view-mode="setViewMode"
+                    @set-charts-collapsed="setChartsCollapsed"
                     @reset-preferences="resetPreferences"
                     @navigate-system="navigateToBlock"
                     @central-opened="markAllCommentsSeen"
@@ -1573,6 +1586,7 @@ function updateComment(
                                 :document="system.item.document"
                                 :charts="system.item.charts"
                                 :team-slug="currentTeam?.slug"
+                                :chart-collapse-signal="chartCollapseSignal"
                             />
                         </div>
                         <p v-else class="text-xs text-muted-foreground italic">

@@ -1195,6 +1195,8 @@ defineExpose({
             :team-slug="currentTeam.slug"
             :report-date="reportDate"
             :initial-chart="chartBeingEdited"
+            :active-system-id="context?.system.id ?? chosenSystemId ?? null"
+            :active-system-name="context?.system.name ?? systemName ?? null"
             @close="
                 showChartDialog = false;
                 chartBeingEdited = null;

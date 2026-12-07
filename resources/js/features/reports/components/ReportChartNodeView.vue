@@ -19,8 +19,29 @@ import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue'
 const props = defineProps<NodeViewProps>();
 const series = ref<ChartSeries[]>([]);
 const isLoading = ref(false);
-const isCollapsed = ref(false);
+const isCollapsed = ref(true);
+const hasLoaded = ref(false);
 const docVersion = ref(0);
+
+function formatBrazilianDate(value: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return value;
+    }
+
+    const [year, month, day] = value.split('-');
+
+    return `${day}/${month}/${year}`;
+}
+
+function selectChartNode() {
+    const pos = props.getPos();
+
+    if (typeof pos !== 'number' || !props.editor) {
+        return;
+    }
+
+    props.editor.chain().focus().setNodeSelection(pos).run();
+}
 
 function handleEditorTransaction() {
     docVersion.value += 1;
@@ -102,6 +123,7 @@ async function load() {
 
     if (!attrs.teamSlug || !attrs.series?.length) {
         series.value = [];
+        hasLoaded.value = true;
 
         return;
     }
@@ -133,15 +155,37 @@ async function load() {
         );
 
         series.value = response.ok ? (await response.json()).series : [];
+        hasLoaded.value = true;
     } finally {
         isLoading.value = false;
     }
 }
 
-watch(() => props.node.attrs, load, { deep: true });
+watch(
+    () => props.node.attrs,
+    () => {
+        if (isCollapsed.value) {
+            hasLoaded.value = false;
+
+            return;
+        }
+
+        void load();
+    },
+    { deep: true },
+);
+
+watch(isCollapsed, (collapsed) => {
+    if (!collapsed && !hasLoaded.value) {
+        void load();
+    }
+});
 
 onMounted(() => {
-    void load();
+    if (!isCollapsed.value) {
+        void load();
+    }
+
     props.editor?.on('transaction', handleEditorTransaction);
 });
 
@@ -152,28 +196,34 @@ onBeforeUnmount(() => {
 
 <template>
     <NodeViewWrapper
-        class="my-2.5 max-w-xl overflow-hidden rounded-lg border border-border bg-card shadow-2xs transition"
+        class="my-2.5 w-full overflow-hidden rounded-lg border border-border bg-card shadow-2xs transition"
         :class="selected ? 'ring-2 ring-primary/60 ring-offset-1' : ''"
         data-report-chart-node
+        @click="selectChartNode"
     >
         <div
             data-drag-handle
             data-test="chart-drag-handle"
             title="Arraste para reposicionar o gráfico"
-            class="flex cursor-grab items-center justify-between gap-2 border-b border-border/70 bg-muted/40 px-2.5 py-1.5 select-none active:cursor-grabbing"
+            class="flex cursor-grab items-start justify-between gap-2 bg-muted/40 px-2.5 py-2 select-none active:cursor-grabbing"
+            :class="!isCollapsed ? 'border-b border-border/70' : ''"
         >
-            <div class="flex min-w-0 items-center gap-1.5">
+            <div class="flex min-w-0 flex-1 items-start gap-1.5">
                 <GripVertical
-                    class="size-3.5 shrink-0 text-muted-foreground/80"
+                    class="mt-0.5 size-3.5 shrink-0 text-muted-foreground/80"
                 />
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                     <p
-                        class="truncate text-xs leading-tight font-semibold text-foreground"
+                        class="text-xs leading-snug font-semibold break-words whitespace-normal text-foreground"
                     >
                         {{ node.attrs.title || 'Gráfico' }}
                     </p>
-                    <p class="text-[10px] leading-tight text-muted-foreground">
-                        {{ node.attrs.startDate }} — {{ node.attrs.endDate }}
+                    <p
+                        v-if="node.attrs.startDate && node.attrs.endDate"
+                        class="mt-0.5 text-[10px] leading-tight text-muted-foreground"
+                    >
+                        {{ formatBrazilianDate(node.attrs.startDate) }} —
+                        {{ formatBrazilianDate(node.attrs.endDate) }}
                     </p>
                 </div>
             </div>
@@ -248,11 +298,11 @@ onBeforeUnmount(() => {
             </div>
         </div>
 
-        <div v-if="!isCollapsed" class="p-2">
+        <div v-if="!isCollapsed" class="p-3">
             <EChartRenderer
                 v-if="series.length"
                 :series="series"
-                :height="190"
+                :height="Number(node.attrs.height) || 340"
                 :axes="node.attrs.axes"
                 :display="node.attrs.display"
             />

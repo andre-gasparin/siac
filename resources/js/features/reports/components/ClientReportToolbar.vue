@@ -70,6 +70,7 @@ const emit = defineEmits<{
     'update:preferences': [prefs: ViewPreferences];
     'update:toolsCollapsed': [collapsed: boolean];
     setViewMode: [mode: 'all' | 'none' | 'compact'];
+    setChartsCollapsed: [collapsed: boolean];
     resetPreferences: [];
     navigateSystem: [systemId: number];
     centralOpened: [];
@@ -367,6 +368,62 @@ onUnmounted(() => {
                                             >
                                                 Apenas títulos e indicadores;
                                                 oculta também os comentários
+                                            </small>
+                                        </span>
+                                    </button>
+
+                                    <hr class="my-2 border-border" />
+
+                                    <div
+                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+                                    >
+                                        Visualização dos gráficos
+                                    </div>
+                                    <button
+                                        type="button"
+                                        data-test="expand-all-report-charts"
+                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
+                                        @click="
+                                            emit('setChartsCollapsed', false);
+                                            viewMenuOpen = false;
+                                        "
+                                    >
+                                        <ChevronsDown
+                                            class="mt-0.5 size-4 shrink-0 text-primary"
+                                        />
+                                        <span>
+                                            <strong class="block font-semibold">
+                                                Expandir todos os gráficos
+                                            </strong>
+                                            <small
+                                                class="text-[11px] text-muted-foreground"
+                                            >
+                                                Exibe todos os gráficos das
+                                                considerações
+                                            </small>
+                                        </span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        data-test="collapse-all-report-charts"
+                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
+                                        @click="
+                                            emit('setChartsCollapsed', true);
+                                            viewMenuOpen = false;
+                                        "
+                                    >
+                                        <ChevronsUp
+                                            class="mt-0.5 size-4 shrink-0 text-primary"
+                                        />
+                                        <span>
+                                            <strong class="block font-semibold">
+                                                Minimizar todos os gráficos
+                                            </strong>
+                                            <small
+                                                class="text-[11px] text-muted-foreground"
+                                            >
+                                                Recolhe os gráficos mantendo os
+                                                títulos visíveis
                                             </small>
                                         </span>
                                     </button>

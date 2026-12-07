@@ -144,18 +144,40 @@ export function buildAutoTitle(series: EditableSeries[]): string {
         return 'Selecione os parâmetros para montar o gráfico';
     }
 
-    const groups: Array<{ system: string; parts: string[] }> = [];
-
-    for (const item of series) {
+    const entries = series.map((item) => {
         const system = item.system_name || 'Sistema';
         const catPart = item.category ? ` (${item.category})` : '';
-        const label = `${item.label}${catPart}`;
-        const existing = groups.find((g) => g.system === system);
+        const label = `${item.label.trim()}${catPart}`;
+
+        return {
+            system,
+            label,
+            normalizedLabel: label.toLocaleLowerCase('pt-BR'),
+        };
+    });
+
+    const uniqueNormalizedLabels = new Set(
+        entries.map((entry) => entry.normalizedLabel),
+    );
+    const uniqueSystems = new Set(entries.map((entry) => entry.system));
+
+    if (
+        entries.length >= 2 &&
+        uniqueNormalizedLabels.size === 1 &&
+        uniqueSystems.size === entries.length
+    ) {
+        return `${entries.map((entry) => entry.system).join(' x ')} – ${entries[0].label}`;
+    }
+
+    const groups: Array<{ system: string; parts: string[] }> = [];
+
+    for (const entry of entries) {
+        const existing = groups.find((g) => g.system === entry.system);
 
         if (existing) {
-            existing.parts.push(label);
+            existing.parts.push(entry.label);
         } else {
-            groups.push({ system, parts: [label] });
+            groups.push({ system: entry.system, parts: [entry.label] });
         }
     }
 

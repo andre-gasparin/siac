@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BarChart3, X } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type {
     ChartFavoriteTemplate,
     ReportChartConfig,
@@ -51,6 +51,8 @@ const props = defineProps<{
     teamSlug: string;
     reportDate: string;
     initialChart?: ReportChartConfig | null;
+    activeSystemId?: number | null;
+    activeSystemName?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -77,6 +79,7 @@ const favorites = ref<ChartFavoriteTemplate[]>([]);
 const isLoadingFavorites = ref(false);
 const isSavingFavorite = ref(false);
 const isRestoringVersion = ref(false);
+const pendingFocusActiveSystem = ref(false);
 
 // Active chart configuration
 const series = ref<EditableSeries[]>([]);
@@ -344,6 +347,15 @@ async function fetchCatalogParameters() {
                 item.parameter_max = normalizeNullableNumber(match.alert_1_max);
             }
         });
+
+        if (pendingFocusActiveSystem.value && !searchQuery.value.trim()) {
+            pendingFocusActiveSystem.value = false;
+            await nextTick();
+            await catalogPaneRef.value?.focusSystem({
+                id: props.activeSystemId,
+                name: props.activeSystemName,
+            });
+        }
     } finally {
         isSearching.value = false;
     }
@@ -462,6 +474,9 @@ function resetState() {
     previewError.value = '';
     originFavoriteId.value = props.initialChart?.originFavoriteId ?? null;
     originBaseline.value = null;
+    pendingFocusActiveSystem.value =
+        !props.initialChart &&
+        Boolean(props.activeSystemId || props.activeSystemName);
 
     void fetchCatalogParameters();
     void fetchFavorites();

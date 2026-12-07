@@ -14,7 +14,7 @@ import {
     Trash2,
     X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import type {
     ChartFavoriteTemplate,
     ReportParameter,
@@ -50,8 +50,18 @@ const emit = defineEmits<{
 }>();
 
 const searchInput = ref<HTMLInputElement | null>(null);
+const scrollContainerRef = ref<HTMLElement | null>(null);
+const systemGroupElements = new Map<string, HTMLElement>();
 const activeHelp = ref<'series' | 'favorites' | null>(null);
 const expandedSystems = ref<Set<string>>(new Set());
+
+function setSystemGroupRef(systemName: string, el: unknown) {
+    if (el instanceof HTMLElement) {
+        systemGroupElements.set(systemName, el);
+    } else {
+        systemGroupElements.delete(systemName);
+    }
+}
 
 const selectedIdSet = computed(
     () => new Set(props.selectedSeries.map((s) => s.parameter_id)),
@@ -152,6 +162,41 @@ function collapseAllSystems() {
     expandedSystems.value = new Set();
 }
 
+async function focusSystem(target: {
+    id?: number | null;
+    name?: string | null;
+}): Promise<void> {
+    const matched =
+        (target.id != null
+            ? groupedCatalog.value.find((group) =>
+                  group.items.some(
+                      (param) => param.monitored_system_id === target.id,
+                  ),
+              )
+            : undefined) ??
+        (target.name
+            ? groupedCatalog.value.find((group) => group.system === target.name)
+            : undefined);
+
+    if (!matched) {
+        expandedSystems.value = new Set();
+
+        return;
+    }
+
+    expandedSystems.value = new Set([matched.system]);
+    await nextTick();
+
+    const container = scrollContainerRef.value;
+    const groupEl = systemGroupElements.get(matched.system);
+
+    if (container && groupEl) {
+        const containerRect = container.getBoundingClientRect();
+        const groupRect = groupEl.getBoundingClientRect();
+        container.scrollTop += groupRect.top - containerRect.top - 8;
+    }
+}
+
 function isSoleSelected(parameterId: number): boolean {
     return (
         props.selectedSeries.length === 1 &&
@@ -167,7 +212,7 @@ function focusSearch() {
     searchInput.value?.focus();
 }
 
-defineExpose({ focusSearch, collapseAllSystems });
+defineExpose({ focusSearch, collapseAllSystems, focusSystem });
 </script>
 
 <template>
@@ -236,7 +281,10 @@ defineExpose({ focusSearch, collapseAllSystems });
             </div>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-y-auto p-3.5">
+        <div
+            ref="scrollContainerRef"
+            class="min-h-0 flex-1 overflow-y-auto p-3.5"
+        >
             <!-- ABA SELECIONAR SÉRIES -->
             <div v-if="libraryTab === 'create'" class="space-y-3">
                 <div
@@ -465,7 +513,9 @@ defineExpose({ focusSearch, collapseAllSystems });
                         <div
                             v-for="group in groupedCatalog"
                             :key="group.system"
+                            :ref="(el) => setSystemGroupRef(group.system, el)"
                             data-test="catalog-system-group"
+                            :data-system-name="group.system"
                             class="overflow-hidden rounded-lg border border-border bg-background"
                         >
                             <button

@@ -1,5 +1,6 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import Image from '@tiptap/extension-image';
+import { NodeSelection } from '@tiptap/pm/state';
 import { VueNodeViewRenderer } from '@tiptap/vue-3';
 import {
     getReportIconMeta,
@@ -102,6 +103,7 @@ export const ReportChart = Node.create({
     name: 'reportChart',
     group: 'block',
     atom: true,
+    selectable: true,
     draggable: true,
 
     addAttributes() {
@@ -160,6 +162,57 @@ export const ReportChart = Node.create({
             },
             `Gráfico: ${node.attrs.title}`,
         ];
+    },
+
+    addKeyboardShortcuts() {
+        return {
+            Backspace: () => {
+                const { selection } = this.editor.state;
+
+                if (
+                    selection instanceof NodeSelection &&
+                    selection.node.type.name === this.name
+                ) {
+                    return this.editor.commands.deleteSelection();
+                }
+
+                if (
+                    selection.empty &&
+                    selection.$from.parentOffset === 0 &&
+                    selection.$from.depth > 0
+                ) {
+                    const posBeforeBlock = selection.$from.before();
+
+                    if (posBeforeBlock > 0) {
+                        const nodeBefore =
+                            this.editor.state.doc.resolve(
+                                posBeforeBlock,
+                            ).nodeBefore;
+
+                        if (nodeBefore?.type.name === this.name) {
+                            return this.editor.commands.deleteRange({
+                                from: posBeforeBlock - nodeBefore.nodeSize,
+                                to: posBeforeBlock,
+                            });
+                        }
+                    }
+                }
+
+                return false;
+            },
+            Delete: () => {
+                const { selection } = this.editor.state;
+
+                if (
+                    selection instanceof NodeSelection &&
+                    selection.node.type.name === this.name
+                ) {
+                    return this.editor.commands.deleteSelection();
+                }
+
+                return false;
+            },
+        };
     },
 
     addNodeView() {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Loader2 } from '@lucide/vue';
-import { computed, reactive, watch } from 'vue';
+import { ChevronDown, ChevronUp, Loader2 } from '@lucide/vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { hydrateReportIconsInHtml } from '@/features/reports/reportIcons';
 import type { ReportChartConfig } from '@/features/reports/types';
 import { data as chartDataRoute } from '@/routes/reports/charts';
@@ -25,10 +25,25 @@ const props = defineProps<{
     document?: Record<string, unknown> | null;
     charts?: Record<string, ChartSeries[]>;
     teamSlug?: string;
+    chartCollapseSignal?: { seq: number; collapsed: boolean } | null;
 }>();
 
 const fetchedCharts = reactive<Record<string, ChartSeries[]>>({});
 const loadingCharts = reactive<Record<string, boolean>>({});
+const collapsedCharts = reactive<Record<string, boolean>>({});
+const defaultCollapsed = ref(false);
+
+function isChartCollapsed(chartId: string): boolean {
+    if (chartId in collapsedCharts) {
+        return collapsedCharts[chartId];
+    }
+
+    return defaultCollapsed.value;
+}
+
+function toggleChartCollapse(chartId: string): void {
+    collapsedCharts[chartId] = !isChartCollapsed(chartId);
+}
 
 function csrfToken(): string {
     return (
@@ -266,6 +281,24 @@ async function fetchChartFallback(
 }
 
 watch(
+    () => props.chartCollapseSignal?.seq,
+    () => {
+        if (!props.chartCollapseSignal) {
+            return;
+        }
+
+        const collapsed = props.chartCollapseSignal.collapsed;
+        defaultCollapsed.value = collapsed;
+
+        for (const segment of segments.value) {
+            if (segment.type === 'chart') {
+                collapsedCharts[segment.chartId] = collapsed;
+            }
+        }
+    },
+);
+
+watch(
     [segments, () => props.charts, () => props.teamSlug],
     () => {
         for (const segment of segments.value) {
@@ -288,40 +321,76 @@ watch(
             />
             <div
                 v-else
-                class="not-prose my-3 min-w-0 rounded-xl border border-border/70 bg-card p-3 shadow-2xs"
+                class="not-prose my-3 min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs"
                 data-report-chart-node
             >
-                <div class="mb-2 flex items-center justify-between gap-2">
-                    <div>
-                        <p class="text-sm font-semibold text-foreground">
+                <div
+                    class="flex items-start justify-between gap-2 bg-muted/40 px-3 py-2"
+                    :class="
+                        !isChartCollapsed(segment.chartId)
+                            ? 'border-b border-border/70'
+                            : ''
+                    "
+                >
+                    <div class="min-w-0 flex-1">
+                        <p
+                            class="text-sm leading-snug font-semibold break-words whitespace-normal text-foreground"
+                        >
                             {{ segment.title || 'Gráfico' }}
                         </p>
                         <p
                             v-if="segment.startDate && segment.endDate"
-                            class="text-[11px] text-muted-foreground"
+                            class="mt-0.5 text-[11px] text-muted-foreground"
                         >
                             {{ formatBrazilianDate(segment.startDate) }} —
                             {{ formatBrazilianDate(segment.endDate) }}
                         </p>
                     </div>
-                    <Loader2
-                        v-if="loadingCharts[segment.chartId]"
-                        class="size-4 animate-spin text-muted-foreground"
-                    />
+                    <div class="flex shrink-0 items-center gap-1.5">
+                        <Loader2
+                            v-if="loadingCharts[segment.chartId]"
+                            class="size-4 animate-spin text-muted-foreground"
+                        />
+                        <button
+                            type="button"
+                            data-test="toggle-preview-chart-collapse"
+                            :aria-expanded="!isChartCollapsed(segment.chartId)"
+                            :title="
+                                isChartCollapsed(segment.chartId)
+                                    ? 'Expandir gráfico'
+                                    : 'Ocultar gráfico'
+                            "
+                            class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                            @click="toggleChartCollapse(segment.chartId)"
+                        >
+                            <ChevronDown
+                                v-if="isChartCollapsed(segment.chartId)"
+                                class="size-3.5"
+                            />
+                            <ChevronUp v-else class="size-3.5" />
+                            <span>{{
+                                isChartCollapsed(segment.chartId)
+                                    ? 'Expandir'
+                                    : 'Ocultar'
+                            }}</span>
+                        </button>
+                    </div>
                 </div>
-                <EChartRenderer
-                    v-if="getChartSeries(segment.chartId).length"
-                    :series="getChartSeries(segment.chartId)"
-                    :height="segment.height"
-                    :axes="segment.config?.axes"
-                    :display="segment.config?.display"
-                />
-                <p
-                    v-else-if="!loadingCharts[segment.chartId]"
-                    class="py-8 text-center text-xs text-muted-foreground"
-                >
-                    Sem dados para o período configurado.
-                </p>
+                <div v-if="!isChartCollapsed(segment.chartId)" class="p-3">
+                    <EChartRenderer
+                        v-if="getChartSeries(segment.chartId).length"
+                        :series="getChartSeries(segment.chartId)"
+                        :height="segment.height"
+                        :axes="segment.config?.axes"
+                        :display="segment.config?.display"
+                    />
+                    <p
+                        v-else-if="!loadingCharts[segment.chartId]"
+                        class="py-8 text-center text-xs text-muted-foreground"
+                    >
+                        Sem dados para o período configurado.
+                    </p>
+                </div>
             </div>
         </template>
     </div>
