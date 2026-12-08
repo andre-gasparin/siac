@@ -1243,3 +1243,138 @@ test('still flags non-empty invalid text as error even when save_empty is config
     expect($items[0]['status'])->toBe('empty_or_invalid');
     expect($items[0]['error_message'])->toBe('Conteúdo não numérico');
 });
+
+test('vertical series ignores whitespace-only date cells and skips sheets without mappings', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Dados');
+    $sheet->setCellValue('B2', '     ');
+    $sheet->setCellValue('D2', 'Cabeçalho');
+    $sheet->setCellValue('B7', '06/12/2026');
+    $sheet->setCellValue('D7', 7.6);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_blank_date_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'blank_date.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Data em Branco',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Aba Sem Campos',
+                    'sheet_name' => 'Aba Sem Campos',
+                    'date_mode' => 'vertical_series',
+                    'date_column' => 'B',
+                    'mappings' => [],
+                ],
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Dados',
+                    'sheet_name' => 'Dados',
+                    'date_mode' => 'vertical_series',
+                    'date_column' => 'B',
+                    'mappings' => [
+                        [
+                            'cell' => 'D2',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+    expect($response->json('preview.warnings'))->toBe([]);
+
+    $items = $response->json('preview.items');
+    expect($items)->toHaveCount(1);
+    expect($items[0]['cell'])->toBe('D7');
+    expect($items[0]['measured_at'])->toBe('2026-12-06 00:00:00');
+    expect($items[0]['final_value'])->toEqual(7.6);
+});
+
+test('formula cells use the value cached by Excel when the function cannot be calculated', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Resultados Lab');
+    $sheet->setCellValue('B1', '07/12/2026');
+    $sheet->setCellValue('A9', 'AD-8302');
+    $sheet->setCellValue('B9', 7.73);
+    $sheet->setCellValue('C9', 0.3611111111111111);
+    $sheet->setCellValue('C5', '=C9+0');
+    $sheet->setCellValue('G5', '=B9+0');
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_cached_formula_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+
+    // Swap the formulas for XLOOKUP, which PhpSpreadsheet cannot calculate, keeping the cached results.
+    $zip = new ZipArchive;
+    $zip->open($tempFile);
+    $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+    $patchedXml = str_replace(
+        ['<f>C9+0</f>', '<f>B9+0</f>'],
+        ['<f>_xlfn.XLOOKUP("AD-8302",A9:A9,C9:C9,"")</f>', '<f>_xlfn.XLOOKUP("AD-8302",A9:A9,B9:B9,"")</f>'],
+        $sheetXml,
+        $replacements,
+    );
+    expect($replacements)->toBe(2);
+    $zip->addFromString('xl/worksheets/sheet1.xml', $patchedXml);
+    $zip->close();
+
+    $file = new UploadedFile($tempFile, 'cached_formula.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Fórmulas PROCX',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Resultados Lab',
+                    'sheet_name' => 'Resultados Lab',
+                    'date_mode' => 'cell_reference',
+                    'date_cell' => 'B1',
+                    'time_cell' => 'C5',
+                    'mappings' => [
+                        [
+                            'cell' => 'G5',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+
+    $items = $response->json('preview.items');
+    expect($items)->toHaveCount(1);
+    expect($items[0]['status'])->toBe('valid');
+    expect($items[0]['final_value'])->toEqual(7.73);
+    expect($items[0]['measured_at'])->toBe('2026-12-07 08:40:00');
+});

@@ -74,6 +74,10 @@ class ParseSpreadsheetPreviewAction
             ->keyBy('id');
 
         foreach ($sheetsConfig as $sheetIndex => $sheetConfig) {
+            if (empty($sheetConfig['mappings'])) {
+                continue;
+            }
+
             $sheet = $this->resolveWorksheet($spreadsheet, $sheetConfig, $sheetIndex);
 
             if (! $sheet) {
@@ -1021,6 +1025,12 @@ class ParseSpreadsheetPreviewAction
 
         if (is_string($value)) {
             $value = trim($value);
+
+            // Carbon::parse('') resolves to "now", which would turn blank cells into today's date.
+            if ($value === '') {
+                return null;
+            }
+
             $formats = [
                 'd/m/Y H:i:s',
                 'd/m/Y H:i',
@@ -1213,6 +1223,10 @@ class ParseSpreadsheetPreviewAction
      *
      * Excel evaluates "=Sheet!A1" to 0 when A1 is blank (often shown as "-"),
      * which would otherwise be imported as a real zero measurement.
+     *
+     * Formula cells use the result Excel cached in the file when it exists:
+     * PhpSpreadsheet cannot calculate every function (e.g. XLOOKUP, LET), and
+     * recalculating large lookup ranges is slow and memory hungry.
      */
     protected function getEvaluatedCellValue(Cell $cell, int $depth = 0): mixed
     {
@@ -1229,11 +1243,34 @@ class ParseSpreadsheetPreviewAction
             }
         }
 
+        if ($cell->isFormula()) {
+            $cachedValue = $cell->getOldCalculatedValue();
+            if ($cachedValue !== null) {
+                return $cachedValue;
+            }
+        }
+
         try {
-            return $cell->getCalculatedValue();
+            return $this->unwrapArrayResult($cell->getCalculatedValue());
         } catch (\Throwable) {
             return $cell->getValue();
         }
+    }
+
+    /**
+     * Reduce a dynamic array formula result to its top-left value.
+     */
+    protected function unwrapArrayResult(mixed $value): mixed
+    {
+        while (is_array($value)) {
+            if ($value === []) {
+                return null;
+            }
+
+            $value = reset($value);
+        }
+
+        return $value;
     }
 
     /**

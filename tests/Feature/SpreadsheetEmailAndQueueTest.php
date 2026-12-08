@@ -331,7 +331,14 @@ test('process queue includes parser warnings in the error message when nothing i
                     'sheet_identifier_value' => 5,
                     'sheet_name' => 'Inexistente',
                     'date_mode' => 'cell_reference',
-                    'mappings' => [],
+                    'mappings' => [
+                        [
+                            'cell' => 'B2',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
                 ],
             ],
         ],
