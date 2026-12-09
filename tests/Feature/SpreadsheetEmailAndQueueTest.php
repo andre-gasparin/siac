@@ -7,6 +7,7 @@ use App\Features\SpreadsheetImports\Services\IncomingEmailMessage;
 use App\Features\SpreadsheetImports\Services\SpreadsheetEmailReaderService;
 use App\Models\MonitoredSystem;
 use App\Models\Parameter;
+use App\Models\ParameterValue;
 use App\Models\SpreadsheetEmailInboxItem;
 use App\Models\SpreadsheetEmailRule;
 use App\Models\SpreadsheetImportQueue;
@@ -392,4 +393,69 @@ test('can enqueue manual spreadsheet upload and process it via queue', function 
 
     expect($result['success_count'])->toBe(1);
     expect($queueItem->fresh()->status)->toBe('completed');
+});
+
+test('manual upload enqueued with all dates scope imports every date of a vertical series', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Dados');
+    $sheet->setCellValue('B2', 'Data');
+    $sheet->setCellValue('B3', '06/12/2026 13:00');
+    $sheet->setCellValue('C3', 7.38);
+    $sheet->setCellValue('B4', '07/12/2026 00:00');
+    $sheet->setCellValue('C4', 7.74);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_all_dates_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'all_dates.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Template Série Vertical',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Dados',
+                    'sheet_name' => 'Dados',
+                    'date_mode' => 'vertical_series',
+                    'date_column' => 'B',
+                    'mappings' => [
+                        [
+                            'cell' => 'C2',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.enqueue-manual', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'date_scope' => 'all',
+            'file' => $file,
+        ])
+        ->assertOk();
+
+    $queueItem = SpreadsheetImportQueue::query()->where('source_type', 'manual_upload')->firstOrFail();
+    expect($queueItem->date_scope)->toBe('all');
+
+    $result = app(ProcessSpreadsheetImportQueueAction::class)->execute();
+
+    expect($result['success_count'])->toBe(1);
+    expect(ParameterValue::query()
+        ->where('parameter_id', $this->paramPh->id)
+        ->orderBy('measured_at')
+        ->get()
+        ->map(fn (ParameterValue $value): string => $value->measured_at->format('Y-m-d H:i:s').' '.$value->value)
+        ->all())->toBe([
+            '2026-12-06 13:00:00 7.38',
+            '2026-12-07 00:00:00 7.74',
+        ]);
 });

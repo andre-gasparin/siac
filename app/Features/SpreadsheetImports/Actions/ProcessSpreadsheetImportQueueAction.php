@@ -69,6 +69,7 @@ class ProcessSpreadsheetImportQueueAction
                     template: $queueItem->template,
                     filePath: $fullPath,
                     referenceDate: $referenceDate,
+                    dateScope: $queueItem->date_scope,
                 );
 
                 if (empty($preview['items'])) {

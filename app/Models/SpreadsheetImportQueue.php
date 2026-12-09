@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property string $file_name
  * @property string $file_path
  * @property Carbon|null $reference_date
+ * @property string|null $date_scope
  * @property string $status
  * @property int $attempts
  * @property string|null $error_message
@@ -43,6 +44,7 @@ use Illuminate\Support\Carbon;
     'file_name',
     'file_path',
     'reference_date',
+    'date_scope',
     'status',
     'attempts',
     'error_message',

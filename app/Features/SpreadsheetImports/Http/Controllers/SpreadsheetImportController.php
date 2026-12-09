@@ -178,6 +178,7 @@ class SpreadsheetImportController extends Controller
                 template: $template,
                 file: $request->file('file'),
                 referenceDate: $validated['reference_date'] ?? null,
+                dateScope: $validated['date_scope'] ?? null,
             );
 
             return response()->json([

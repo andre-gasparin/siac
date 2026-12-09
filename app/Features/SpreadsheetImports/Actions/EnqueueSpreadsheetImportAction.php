@@ -58,6 +58,7 @@ class EnqueueSpreadsheetImportAction
         SpreadsheetTemplate $template,
         UploadedFile $file,
         ?string $referenceDate = null,
+        ?string $dateScope = null,
     ): SpreadsheetImportQueue {
         $storageDisk = (string) config('spreadsheet_email.storage_disk', 'local');
         $baseFolder = date('Y/m/d').'/'.$team->slug;
@@ -78,6 +79,7 @@ class EnqueueSpreadsheetImportAction
             'file_name' => $file->getClientOriginalName(),
             'file_path' => $relativePath,
             'reference_date' => $referenceDate,
+            'date_scope' => $dateScope,
             'status' => 'pending',
             'attempts' => 0,
         ]);
