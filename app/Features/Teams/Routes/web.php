@@ -37,6 +37,8 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
 
         Route::get('unidades/{team}/sistemas', [TeamSystemController::class, 'edit'])->name('teams.systems.edit');
         Route::put('unidades/{team}/sistemas', [TeamSystemController::class, 'update'])->name('teams.systems.update');
+        Route::delete('unidades/{team}/sistemas/{system}', [TeamSystemController::class, 'destroySystem'])->name('teams.systems.destroy');
+        Route::delete('unidades/{team}/sistemas/{system}/parametros/{parameter}', [TeamSystemController::class, 'destroyParameter'])->name('teams.systems.parameters.destroy');
 
         Route::patch('unidades/{team}/members/{user}', [TeamMemberController::class, 'update'])->name('teams.members.update');
         Route::delete('unidades/{team}/members/{user}', [TeamMemberController::class, 'destroy'])->name('teams.members.destroy');

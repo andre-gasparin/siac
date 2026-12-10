@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import {
-    AlertTriangle,
-    ChevronDown,
-    GripVertical,
-    Plus,
-    Trash2,
-} from '@lucide/vue';
+import { AlertTriangle, ChevronDown, GripVertical, Plus } from '@lucide/vue';
 import { nextTick, ref } from 'vue';
+import DeleteConfirmTooltip from '@/features/teams/components/DeleteConfirmTooltip.vue';
+import {
+    DROP_AFTER_CLASS,
+    DROP_BEFORE_CLASS,
+    useVerticalDragReorder,
+} from '@/features/teams/composables/useVerticalDragReorder';
 import type {
     ParameterFormItem,
     SystemFormItem,
@@ -29,126 +29,33 @@ import type {
 
 const NONE_CATEGORY_VALUE = '__none__';
 
-type DropPosition = 'before' | 'after';
-
-const DROP_BEFORE_CLASS =
-    'border-t-2! border-t-primary! bg-primary/5 [border-top-style:dashed]!';
-const DROP_AFTER_CLASS =
-    'border-b-2! border-b-primary! bg-primary/5 [border-bottom-style:dashed]!';
-
 const props = defineProps<{
     system: SystemFormItem;
     parameterCategories: ParameterCategoryOption[];
     expandedAlerts: string[];
+    deletingKey: string | null;
 }>();
 
 const emit = defineEmits<{
     toggleAlerts: [paramKey: string];
     addParameter: [];
-    removeDraftParameter: [paramIndex: number];
+    deleteParameter: [paramIndex: number];
 }>();
 
 const tableContainerRef = ref<HTMLElement | null>(null);
 
-const resolveDropPosition = (
-    e: DragEvent,
-    fromIndex: number,
-    overIndex: number,
-): DropPosition => {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const pos: DropPosition =
-        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-
-    if (fromIndex === overIndex - 1 && pos === 'before') {
-        return 'after';
-    }
-
-    return fromIndex === overIndex + 1 && pos === 'after' ? 'before' : pos;
-};
-
-const reorderParameters = (
-    parameters: ParameterFormItem[],
-    fromIndex: number,
-    overIndex: number,
-    position: DropPosition,
-) => {
-    const targetIndex = position === 'before' ? overIndex : overIndex + 1;
-    const insertIndex = fromIndex < targetIndex ? targetIndex - 1 : targetIndex;
-
-    if (insertIndex !== fromIndex) {
-        const [moved] = parameters.splice(fromIndex, 1);
-        parameters.splice(insertIndex, 0, moved);
-        parameters.forEach((item, i) => (item.sort_order = i + 1));
-    }
-};
-
-const isChildDragTarget = (e: DragEvent): boolean => {
-    const current = e.currentTarget as HTMLElement | null;
-    const related = e.relatedTarget as Node | null;
-
-    return Boolean(current && related && current.contains(related));
-};
-
-const dragAllowed = ref(false);
-const dragParamIndex = ref<number | null>(null);
-const draggedOverParamIndex = ref<number | null>(null);
-const draggedOverParamPosition = ref<DropPosition | null>(null);
-
-const onParamDragStart = (e: DragEvent, index: number) => {
-    dragParamIndex.value = index;
-
-    if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-    }
-};
-
-const onParamDragOver = (e: DragEvent, index: number) => {
-    if (dragParamIndex.value === null || dragParamIndex.value === index) {
-        return;
-    }
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'move';
-    }
-
-    draggedOverParamIndex.value = index;
-    draggedOverParamPosition.value = resolveDropPosition(
-        e,
-        dragParamIndex.value,
-        index,
-    );
-};
-
-const onParamDragLeave = (e: DragEvent) => {
-    if (!isChildDragTarget(e)) {
-        draggedOverParamIndex.value = null;
-        draggedOverParamPosition.value = null;
-    }
-};
-
-const onParamDragEnd = () => {
-    dragAllowed.value = false;
-    dragParamIndex.value = null;
-    draggedOverParamIndex.value = null;
-    draggedOverParamPosition.value = null;
-};
-
-const onParamDrop = (index: number) => {
-    const fromIndex = dragParamIndex.value;
-    const position = draggedOverParamPosition.value;
-    onParamDragEnd();
-
-    if (fromIndex !== null && fromIndex !== index && position) {
-        reorderParameters(props.system.parameters, fromIndex, index, position);
-    }
-};
-
-const isParamDropTarget = (paramIndex: number, pos: DropPosition) =>
-    draggedOverParamIndex.value === paramIndex &&
-    draggedOverParamPosition.value === pos;
+const {
+    dragAllowed,
+    dragIndex: dragParamIndex,
+    onDragStart: onParamDragStart,
+    onDragOver: onParamDragOver,
+    onDragLeave: onParamDragLeave,
+    onDragEnd: onParamDragEnd,
+    onDrop: onParamDrop,
+    isDropTarget: isParamDropTarget,
+} = useVerticalDragReorder(() => props.system.parameters, {
+    stopPropagation: true,
+});
 
 const paramRowClass = (paramKey: string, paramIndex: number) => [
     dragParamIndex.value === paramIndex ? 'opacity-40' : '',
@@ -449,23 +356,33 @@ const handleAddParameter = async () => {
                                         />
                                     </Button>
 
-                                    <Button
-                                        v-if="parameter.id === null"
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        class="size-7 text-muted-foreground hover:text-destructive"
-                                        title="Remover parâmetro não salvo"
-                                        aria-label="Remover parâmetro não salvo"
-                                        @click="
-                                            emit(
-                                                'removeDraftParameter',
-                                                paramIndex,
-                                            )
+                                    <DeleteConfirmTooltip
+                                        :message="
+                                            parameter.id === null
+                                                ? 'Remover parâmetro?'
+                                                : 'Excluir parâmetro?'
                                         "
-                                    >
-                                        <Trash2 class="size-3.5" />
-                                    </Button>
+                                        :trigger-title="
+                                            parameter.id === null
+                                                ? 'Remover parâmetro não salvo'
+                                                : 'Excluir parâmetro'
+                                        "
+                                        :trigger-aria-label="
+                                            parameter.id === null
+                                                ? 'Remover parâmetro não salvo'
+                                                : `Excluir parâmetro ${parameter.name}`
+                                        "
+                                        :confirm-aria-label="`Confirmar exclusão do parâmetro ${parameter.name}`"
+                                        :cancel-aria-label="`Cancelar exclusão do parâmetro ${parameter.name}`"
+                                        :disabled="deletingKey !== null"
+                                        :loading="
+                                            deletingKey === parameter.clientKey
+                                        "
+                                        :data-test="`delete-parameter-${parameter.clientKey}`"
+                                        @confirm="
+                                            emit('deleteParameter', paramIndex)
+                                        "
+                                    />
                                 </div>
                             </td>
                         </tr>

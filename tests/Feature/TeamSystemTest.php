@@ -527,3 +527,220 @@ test('updating team systems cannot modify systems belonging to another team', fu
         'name' => 'Other Team System',
     ]);
 });
+
+test('authorized users can delete a monitored system and soft-delete its parameters', function () {
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->members()->attach($user, ['role' => TeamRole::Admin->value]);
+
+    $system = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema para Excluir',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+
+    $parameter = Parameter::query()->create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Temperatura',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $otherSystem = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Mantido',
+        'is_active' => true,
+        'sort_order' => 2,
+    ]);
+
+    $this->actingAs($user)
+        ->delete(route('teams.systems.destroy', [$team, $system]))
+        ->assertRedirect();
+
+    $this->assertSoftDeleted('monitored_systems', ['id' => $system->id]);
+    $this->assertSoftDeleted('parameters', ['id' => $parameter->id]);
+    $this->assertDatabaseHas('monitored_systems', [
+        'id' => $otherSystem->id,
+        'deleted_at' => null,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('teams.systems.edit', $team))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('teams/Systems')
+            ->has('monitoredSystems', 1)
+            ->where('monitoredSystems.0.id', $otherSystem->id)
+        );
+});
+
+test('authorized users can delete a single parameter without affecting its system or sibling parameters', function () {
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->members()->attach($user, ['role' => TeamRole::Admin->value]);
+
+    $system = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Principal',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+
+    $parameterToDelete = Parameter::query()->create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Parâmetro Removido',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $keptParameter = Parameter::query()->create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Parâmetro Mantido',
+        'decimals' => 2,
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($user)
+        ->delete(route('teams.systems.parameters.destroy', [$team, $system, $parameterToDelete]))
+        ->assertRedirect();
+
+    $this->assertSoftDeleted('parameters', ['id' => $parameterToDelete->id]);
+    $this->assertDatabaseHas('parameters', [
+        'id' => $keptParameter->id,
+        'deleted_at' => null,
+    ]);
+    $this->assertDatabaseHas('monitored_systems', [
+        'id' => $system->id,
+        'deleted_at' => null,
+    ]);
+});
+
+test('deleting systems or parameters belonging to another team returns not found', function () {
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->members()->attach($user, ['role' => TeamRole::Admin->value]);
+
+    $otherTeam = Team::factory()->create();
+    $otherSystem = MonitoredSystem::query()->create([
+        'team_id' => $otherTeam->id,
+        'name' => 'Other System',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+
+    $otherParameter = Parameter::query()->create([
+        'team_id' => $otherTeam->id,
+        'monitored_system_id' => $otherSystem->id,
+        'name' => 'Other Param',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($user)
+        ->delete(route('teams.systems.destroy', [$team, $otherSystem]))
+        ->assertNotFound();
+
+    $this->actingAs($user)
+        ->delete(route('teams.systems.parameters.destroy', [$team, $otherSystem, $otherParameter]))
+        ->assertNotFound();
+
+    $this->assertDatabaseHas('monitored_systems', [
+        'id' => $otherSystem->id,
+        'deleted_at' => null,
+    ]);
+    $this->assertDatabaseHas('parameters', [
+        'id' => $otherParameter->id,
+        'deleted_at' => null,
+    ]);
+});
+
+test('deleting a parameter with a mismatched system returns not found', function () {
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->members()->attach($user, ['role' => TeamRole::Admin->value]);
+
+    $systemA = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema A',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+
+    $systemB = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema B',
+        'is_active' => true,
+        'sort_order' => 2,
+    ]);
+
+    $parameter = Parameter::query()->create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $systemB->id,
+        'name' => 'pH',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($user)
+        ->delete(route('teams.systems.parameters.destroy', [$team, $systemA, $parameter]))
+        ->assertNotFound();
+
+    $this->assertDatabaseHas('parameters', [
+        'id' => $parameter->id,
+        'deleted_at' => null,
+    ]);
+});
+
+test('unauthorized team members and guests cannot delete systems or parameters', function () {
+    $member = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->members()->attach($member, ['role' => TeamRole::Member->value]);
+
+    $system = MonitoredSystem::query()->create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Protegido',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+
+    $parameter = Parameter::query()->create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Condutividade',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $this->delete(route('teams.systems.destroy', [$team, $system]))
+        ->assertRedirect(route('login'));
+
+    $this->delete(route('teams.systems.parameters.destroy', [$team, $system, $parameter]))
+        ->assertRedirect(route('login'));
+
+    $this->actingAs($member)
+        ->delete(route('teams.systems.destroy', [$team, $system]))
+        ->assertForbidden();
+
+    $this->actingAs($member)
+        ->delete(route('teams.systems.parameters.destroy', [$team, $system, $parameter]))
+        ->assertForbidden();
+
+    $this->assertDatabaseHas('monitored_systems', [
+        'id' => $system->id,
+        'deleted_at' => null,
+    ]);
+    $this->assertDatabaseHas('parameters', [
+        'id' => $parameter->id,
+        'deleted_at' => null,
+    ]);
+});

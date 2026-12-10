@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, setLayoutProps, useForm } from '@inertiajs/vue3';
+import { Head, router, setLayoutProps, useForm } from '@inertiajs/vue3';
 import {
     ChevronDown,
     GripVertical,
@@ -7,10 +7,15 @@ import {
     Plus,
     Save,
     Sliders,
-    Trash2,
 } from '@lucide/vue';
 import { nextTick, ref } from 'vue';
+import DeleteConfirmTooltip from '@/features/teams/components/DeleteConfirmTooltip.vue';
 import SystemParametersTable from '@/features/teams/components/SystemParametersTable.vue';
+import {
+    DROP_AFTER_CLASS,
+    DROP_BEFORE_CLASS,
+    useVerticalDragReorder,
+} from '@/features/teams/composables/useVerticalDragReorder';
 import type {
     ParameterFormItem,
     SystemData,
@@ -18,9 +23,11 @@ import type {
 } from '@/features/teams/types/systems';
 import { edit, index } from '@/routes/teams';
 import {
+    destroy as destroySystemRoute,
     edit as editSystems,
     update as updateSystems,
 } from '@/routes/teams/systems';
+import { destroy as destroyParameterRoute } from '@/routes/teams/systems/parameters';
 import Heading from '@/shared/components/Heading.vue';
 import { Badge } from '@/shared/components/ui/badge';
 import { Button } from '@/shared/components/ui/button';
@@ -88,6 +95,7 @@ const systemsListRef = ref<HTMLElement | null>(null);
 const expandedSystems = ref<string[]>([]);
 const loadingSystemKey = ref<string | null>(null);
 const expandedAlerts = ref<string[]>([]);
+const deletingKey = ref<string | null>(null);
 
 const nextSortOrder = (items: { sort_order: number }[]): number => {
     if (items.length === 0) {
@@ -121,13 +129,16 @@ const addSystem = async () => {
     input?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 };
 
-const removeDraftSystem = (sysIndex: number) => {
-    const system = form.systems[sysIndex];
+const removeSystemFromForm = (systemKey: string) => {
+    const targetIndex = form.systems.findIndex(
+        (item) => item.clientKey === systemKey,
+    );
 
-    if (!system || system.id !== null) {
+    if (targetIndex === -1) {
         return;
     }
 
+    const system = form.systems[targetIndex];
     const removedParamKeys = new Set(
         system.parameters.map((param) => param.clientKey),
     );
@@ -137,7 +148,48 @@ const removeDraftSystem = (sysIndex: number) => {
     expandedAlerts.value = expandedAlerts.value.filter(
         (key) => !removedParamKeys.has(key),
     );
-    form.systems.splice(sysIndex, 1);
+    form.systems.splice(targetIndex, 1);
+};
+
+const deleteSystem = (sysIndex: number) => {
+    const system = form.systems[sysIndex];
+
+    if (!system || deletingKey.value !== null) {
+        return;
+    }
+
+    if (system.id === null) {
+        removeSystemFromForm(system.clientKey);
+
+        return;
+    }
+
+    const systemKey = system.clientKey;
+    deletingKey.value = systemKey;
+
+    router.delete(
+        destroySystemRoute.url({
+            team: props.team.slug,
+            system: system.id,
+        }),
+        {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => {
+                removeSystemFromForm(systemKey);
+                form.defaults({
+                    systems: sanitizeSystems(
+                        JSON.parse(JSON.stringify(props.monitoredSystems)),
+                    ),
+                });
+            },
+            onFinish: () => {
+                if (deletingKey.value === systemKey) {
+                    deletingKey.value = null;
+                }
+            },
+        },
+    );
 };
 
 const addParameter = (system: SystemFormItem) => {
@@ -167,17 +219,70 @@ const addParameter = (system: SystemFormItem) => {
     system.parameters.push(newParameter);
 };
 
-const removeDraftParameter = (system: SystemFormItem, paramIndex: number) => {
-    const parameter = system.parameters[paramIndex];
+const removeParameterFromForm = (systemKey: string, paramKey: string) => {
+    const targetSystem = form.systems.find(
+        (item) => item.clientKey === systemKey,
+    );
 
-    if (!parameter || parameter.id !== null) {
+    if (!targetSystem) {
+        return;
+    }
+
+    const targetParamIndex = targetSystem.parameters.findIndex(
+        (item) => item.clientKey === paramKey,
+    );
+
+    if (targetParamIndex === -1) {
         return;
     }
 
     expandedAlerts.value = expandedAlerts.value.filter(
-        (key) => key !== parameter.clientKey,
+        (key) => key !== paramKey,
     );
-    system.parameters.splice(paramIndex, 1);
+    targetSystem.parameters.splice(targetParamIndex, 1);
+};
+
+const deleteParameter = (system: SystemFormItem, paramIndex: number) => {
+    const parameter = system.parameters[paramIndex];
+
+    if (!parameter || deletingKey.value !== null) {
+        return;
+    }
+
+    if (parameter.id === null || system.id === null) {
+        removeParameterFromForm(system.clientKey, parameter.clientKey);
+
+        return;
+    }
+
+    const systemKey = system.clientKey;
+    const paramKey = parameter.clientKey;
+    deletingKey.value = paramKey;
+
+    router.delete(
+        destroyParameterRoute.url({
+            team: props.team.slug,
+            system: system.id,
+            parameter: parameter.id,
+        }),
+        {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => {
+                removeParameterFromForm(systemKey, paramKey);
+                form.defaults({
+                    systems: sanitizeSystems(
+                        JSON.parse(JSON.stringify(props.monitoredSystems)),
+                    ),
+                });
+            },
+            onFinish: () => {
+                if (deletingKey.value === paramKey) {
+                    deletingKey.value = null;
+                }
+            },
+        },
+    );
 };
 
 const toggleSystem = async (clientKey: string) => {
@@ -219,121 +324,24 @@ const toggleAlerts = (paramKey: string) => {
     }
 };
 
-type DropPosition = 'before' | 'after';
-
-const DROP_BEFORE_CLASS =
-    'border-t-2! border-t-primary! bg-primary/5 [border-top-style:dashed]!';
-const DROP_AFTER_CLASS =
-    'border-b-2! border-b-primary! bg-primary/5 [border-bottom-style:dashed]!';
-
-const resolveDropPosition = (
-    e: DragEvent,
-    fromIndex: number,
-    overIndex: number,
-): DropPosition => {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const pos: DropPosition =
-        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-
-    if (fromIndex === overIndex - 1 && pos === 'before') {
-        return 'after';
-    }
-
-    return fromIndex === overIndex + 1 && pos === 'after' ? 'before' : pos;
-};
-
-const reorderItems = <T extends { sort_order: number }>(
-    items: T[],
-    fromIndex: number,
-    overIndex: number,
-    position: DropPosition,
-) => {
-    const targetIndex = position === 'before' ? overIndex : overIndex + 1;
-    const insertIndex = fromIndex < targetIndex ? targetIndex - 1 : targetIndex;
-
-    if (insertIndex !== fromIndex) {
-        const [moved] = items.splice(fromIndex, 1);
-        items.splice(insertIndex, 0, moved);
-        items.forEach((item, i) => (item.sort_order = i + 1));
-    }
-};
-
-const isChildDragTarget = (e: DragEvent): boolean => {
-    const current = e.currentTarget as HTMLElement | null;
-    const related = e.relatedTarget as Node | null;
-
-    return Boolean(current && related && current.contains(related));
-};
-
-const systemDragAllowed = ref(false);
-const dragSystemIndex = ref<number | null>(null);
-const draggedOverSystemIndex = ref<number | null>(null);
-const draggedOverSystemPosition = ref<DropPosition | null>(null);
-
-const onSystemDragStart = (e: DragEvent, sysIndex: number) => {
-    dragSystemIndex.value = sysIndex;
-
-    if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-    }
-};
-
-const onSystemDragOver = (e: DragEvent, sysIndex: number) => {
-    if (dragSystemIndex.value === null || dragSystemIndex.value === sysIndex) {
-        return;
-    }
-
-    e.preventDefault();
-
-    if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'move';
-    }
-
-    draggedOverSystemIndex.value = sysIndex;
-    draggedOverSystemPosition.value = resolveDropPosition(
-        e,
-        dragSystemIndex.value,
-        sysIndex,
-    );
-};
-
-const onSystemDragLeave = (e: DragEvent) => {
-    if (!isChildDragTarget(e)) {
-        draggedOverSystemIndex.value = null;
-        draggedOverSystemPosition.value = null;
-    }
-};
-
-const onSystemDragEnd = () => {
-    systemDragAllowed.value = false;
-    dragSystemIndex.value = null;
-    draggedOverSystemIndex.value = null;
-    draggedOverSystemPosition.value = null;
-};
-
-const onSystemDrop = (sysIndex: number) => {
-    const fromIndex = dragSystemIndex.value;
-    const position = draggedOverSystemPosition.value;
-    onSystemDragEnd();
-
-    if (fromIndex !== null && fromIndex !== sysIndex && position) {
-        reorderItems(form.systems, fromIndex, sysIndex, position);
-    }
-};
+const {
+    dragAllowed: systemDragAllowed,
+    dragIndex: dragSystemIndex,
+    onDragStart: onSystemDragStart,
+    onDragOver: onSystemDragOver,
+    onDragLeave: onSystemDragLeave,
+    onDragEnd: onSystemDragEnd,
+    onDrop: onSystemDrop,
+    isDropTarget: isSystemDropTarget,
+} = useVerticalDragReorder(() => form.systems);
 
 const systemCardClass = (clientKey: string, sysIndex: number) => [
     expandedSystems.value.includes(clientKey)
         ? 'border-primary/40'
         : 'border-border',
     dragSystemIndex.value === sysIndex ? 'opacity-40' : '',
-    draggedOverSystemIndex.value === sysIndex &&
-    draggedOverSystemPosition.value === 'before'
-        ? DROP_BEFORE_CLASS
-        : '',
-    draggedOverSystemIndex.value === sysIndex &&
-    draggedOverSystemPosition.value === 'after'
-        ? DROP_AFTER_CLASS
-        : '',
+    isSystemDropTarget(sysIndex, 'before') ? DROP_BEFORE_CLASS : '',
+    isSystemDropTarget(sysIndex, 'after') ? DROP_AFTER_CLASS : '',
 ];
 
 const save = () => {
@@ -628,18 +636,31 @@ const save = () => {
                                 Pos. {{ sysIndex + 1 }}
                             </span>
 
-                            <Button
-                                v-if="system.id === null"
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                class="size-7 text-muted-foreground hover:text-destructive"
-                                title="Remover sistema não salvo"
-                                aria-label="Remover sistema não salvo"
-                                @click="removeDraftSystem(sysIndex)"
-                            >
-                                <Trash2 class="size-3.5" />
-                            </Button>
+                            <DeleteConfirmTooltip
+                                :message="
+                                    system.id === null
+                                        ? 'Remover sistema?'
+                                        : system.parameters.length > 0
+                                          ? 'Excluir sistema e seus parâmetros?'
+                                          : 'Excluir sistema?'
+                                "
+                                :trigger-title="
+                                    system.id === null
+                                        ? 'Remover sistema não salvo'
+                                        : 'Excluir sistema'
+                                "
+                                :trigger-aria-label="
+                                    system.id === null
+                                        ? 'Remover sistema não salvo'
+                                        : `Excluir sistema ${system.name}`
+                                "
+                                :confirm-aria-label="`Confirmar exclusão do sistema ${system.name}`"
+                                :cancel-aria-label="`Cancelar exclusão do sistema ${system.name}`"
+                                :disabled="deletingKey !== null"
+                                :loading="deletingKey === system.clientKey"
+                                :data-test="`delete-system-${system.clientKey}`"
+                                @confirm="deleteSystem(sysIndex)"
+                            />
                         </div>
                     </div>
                 </div>
@@ -650,10 +671,11 @@ const save = () => {
                     :system="system"
                     :parameter-categories="parameterCategories"
                     :expanded-alerts="expandedAlerts"
+                    :deleting-key="deletingKey"
                     @toggle-alerts="toggleAlerts"
                     @add-parameter="addParameter(system)"
-                    @remove-draft-parameter="
-                        (paramIndex) => removeDraftParameter(system, paramIndex)
+                    @delete-parameter="
+                        (paramIndex) => deleteParameter(system, paramIndex)
                     "
                 />
             </div>

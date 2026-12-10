@@ -2,6 +2,7 @@
 
 namespace App\Features\Teams\Http\Controllers;
 
+use App\Features\Teams\Actions\DeleteMonitoredSystem;
 use App\Features\Teams\Actions\UpdateTeamSystems;
 use App\Features\Teams\Enums\ParameterCategory;
 use App\Features\Teams\Http\Requests\UpdateTeamSystemsRequest;
@@ -87,6 +88,49 @@ class TeamSystemController extends Controller
         $updateTeamSystems->handle($team, $request->validated('systems'));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Sistemas e parâmetros atualizados com sucesso.')]);
+
+        return back();
+    }
+
+    /**
+     * Soft-delete a monitored system and its parameters.
+     */
+    public function destroySystem(
+        Team $team,
+        MonitoredSystem $system,
+        DeleteMonitoredSystem $deleteMonitoredSystem,
+    ): RedirectResponse {
+        Gate::authorize('update', $team);
+
+        abort_unless($system->team_id === $team->id, 404);
+
+        $deleteMonitoredSystem->handle($system);
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Sistema excluído com sucesso.')]);
+
+        return back();
+    }
+
+    /**
+     * Soft-delete a parameter belonging to a monitored system.
+     */
+    public function destroyParameter(
+        Team $team,
+        MonitoredSystem $system,
+        Parameter $parameter,
+    ): RedirectResponse {
+        Gate::authorize('update', $team);
+
+        abort_unless(
+            $system->team_id === $team->id
+                && $parameter->team_id === $team->id
+                && $parameter->monitored_system_id === $system->id,
+            404,
+        );
+
+        $parameter->delete();
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Parâmetro excluído com sucesso.')]);
 
         return back();
     }
