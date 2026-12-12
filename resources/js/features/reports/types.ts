@@ -275,6 +275,31 @@ export interface ReportShowSystemSection {
     item: ReportShowItem | null;
 }
 
+export interface ReportAccessLogEntry {
+    id: number;
+    access_method: 'token' | 'authenticated';
+    visitor_name: string;
+    visitor_email: string;
+    report_recipient_id: number | null;
+    user_id: number | null;
+    ip_address: string | null;
+    device_type: 'desktop' | 'mobile' | 'tablet' | 'bot' | 'unknown';
+    browser: string | null;
+    os: string | null;
+    user_agent: string | null;
+    referer: string | null;
+    accessed_at: string;
+}
+
+export interface ReportAccessSummary {
+    total_accesses: number;
+    unique_visitors: number;
+    token_accesses: number;
+    authenticated_accesses: number;
+    token_unique_visitors: number;
+    authenticated_unique_visitors: number;
+}
+
 export interface ReportShowProps {
     report: {
         id: number;
@@ -290,6 +315,8 @@ export interface ReportShowProps {
     systems: ReportShowSystemSection[];
     recipients: ReportRecipientItem[];
     deliveryHistory?: DeliveryHistoryEntry[];
+    accessLogs?: ReportAccessLogEntry[];
+    accessSummary?: ReportAccessSummary;
     intendedRecipients: Array<{
         user_id: number;
         name: string;

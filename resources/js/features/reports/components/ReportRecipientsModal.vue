@@ -1,18 +1,27 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
 import {
+    Activity,
     Check,
-    ChevronRight,
     Copy,
     ExternalLink,
+    History,
+    Link2,
     Loader2,
     Mail,
     Plus,
+    ShieldCheck,
     Trash2,
+    Users,
     X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import ReportAccessLogsPanel from '@/features/reports/components/ReportAccessLogsPanel.vue';
 import { formatDateBr } from '@/features/reports/reportMetrics';
+import type {
+    ReportAccessLogEntry,
+    ReportAccessSummary,
+} from '@/features/reports/types';
 import {
     destroy as destroyRecipient,
     resend as resendRecipient,
@@ -32,6 +41,8 @@ export interface ReportRecipientItem {
     last_accessed_at?: string | null;
     last_accessed_ip?: string | null;
     access_count?: number;
+    token_access_count?: number;
+    authenticated_access_count?: number;
     last_sent_at: string | null;
     last_failed_at?: string | null;
     send_count: number;
@@ -57,6 +68,8 @@ const props = withDefaults(
         show: boolean;
         recipients: ReportRecipientItem[];
         deliveryHistory?: DeliveryHistoryEntry[];
+        accessLogs?: ReportAccessLogEntry[];
+        accessSummary?: ReportAccessSummary;
         teamSlug: string;
         reportId: number;
         reportStatus?: string;
@@ -64,6 +77,8 @@ const props = withDefaults(
     }>(),
     {
         deliveryHistory: () => [],
+        accessLogs: () => [],
+        accessSummary: undefined,
         reportStatus: undefined,
         reportDateReference: null,
     },
@@ -73,8 +88,15 @@ const emit = defineEmits<{
     close: [];
 }>();
 
+type ModalTab = 'recipients' | 'access_logs' | 'delivery_history';
+
+const activeTab = ref<ModalTab>('recipients');
+const accessRecipientFilter = ref<{
+    id: number | null;
+    label: string;
+    email: string;
+} | null>(null);
 const showAddForm = ref(false);
-const showHistory = ref(false);
 const newEmail = ref('');
 const newName = ref('');
 const isAdding = ref(false);
@@ -82,6 +104,15 @@ const errorMessage = ref('');
 const copiedRecipientId = ref<number | null>(null);
 const resendingRecipientId = ref<number | null>(null);
 const removingRecipientId = ref<number | null>(null);
+
+watch(
+    () => props.show,
+    (isOpen) => {
+        if (!isOpen) {
+            accessRecipientFilter.value = null;
+        }
+    },
+);
 
 const activeRecipients = computed(() =>
     props.recipients.filter((r) => !r.revoked_at),
@@ -95,12 +126,29 @@ const sentCount = computed(
     () => activeRecipients.value.filter((r) => r.send_count > 0).length,
 );
 
-const accessedCount = computed(
+const accessedRecipientsCount = computed(
     () =>
         activeRecipients.value.filter((r) =>
             Boolean(r.first_accessed_at || r.last_accessed_at),
         ).length,
 );
+
+const totalAccessesCount = computed(
+    () => props.accessSummary?.total_accesses ?? props.accessLogs.length,
+);
+
+const uniqueVisitorsCount = computed(
+    () => props.accessSummary?.unique_visitors ?? accessedRecipientsCount.value,
+);
+
+function openAccessLogsForRecipient(rec: ReportRecipientItem): void {
+    accessRecipientFilter.value = {
+        id: rec.id,
+        label: rec.name,
+        email: rec.email,
+    };
+    activeTab.value = 'access_logs';
+}
 
 const queuedCount = computed(
     () => activeRecipients.value.filter((r) => Boolean(r.is_queued)).length,
@@ -289,7 +337,8 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                         Destinatários · administração
                     </h2>
                     <p class="mt-0.5 text-xs text-muted-foreground">
-                        Controle de envio e acesso pelo link individual
+                        Controle de envio e histórico completo de acessos (link
+                        público e portal autenticado)
                         <template v-if="formattedReferenceDate">
                             · {{ formattedReferenceDate }}
                         </template>
@@ -327,11 +376,12 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                     </span>
                     <span>
                         <strong class="font-semibold text-foreground">{{
-                            accessedCount
+                            uniqueVisitorsCount
                         }}</strong>
-                        acesso{{ accessedCount === 1 ? '' : 's' }} registrado{{
-                            accessedCount === 1 ? '' : 's'
+                        visitante{{ uniqueVisitorsCount === 1 ? '' : 's' }} ({{
+                            totalAccessesCount
                         }}
+                        acesso{{ totalAccessesCount === 1 ? '' : 's' }})
                     </span>
                     <span>
                         <strong class="font-semibold text-foreground">{{
@@ -354,6 +404,7 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                 </div>
 
                 <button
+                    v-if="activeTab === 'recipients'"
                     type="button"
                     data-test="toggle-add-recipient-button"
                     class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition hover:bg-muted"
@@ -364,487 +415,598 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                 </button>
             </div>
 
+            <!-- Navegação em Abas -->
+            <div
+                class="flex items-center gap-1 border-b border-border/60 bg-muted/15 px-6 pt-2"
+            >
+                <button
+                    type="button"
+                    data-test="recipients-tab"
+                    class="inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition"
+                    :class="
+                        activeTab === 'recipients'
+                            ? 'border-primary text-foreground'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                    "
+                    @click="activeTab = 'recipients'"
+                >
+                    <Users class="size-3.5" />
+                    <span>Destinatários ({{ activeRecipients.length }})</span>
+                </button>
+                <button
+                    type="button"
+                    data-test="access-logs-tab"
+                    class="inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition"
+                    :class="
+                        activeTab === 'access_logs'
+                            ? 'border-primary text-foreground'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                    "
+                    @click="activeTab = 'access_logs'"
+                >
+                    <Activity class="size-3.5" />
+                    <span>Log de acessos ({{ totalAccessesCount }})</span>
+                </button>
+                <button
+                    type="button"
+                    data-test="delivery-history-toggle"
+                    class="inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition"
+                    :class="
+                        activeTab === 'delivery_history'
+                            ? 'border-primary text-foreground'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                    "
+                    @click="activeTab = 'delivery_history'"
+                >
+                    <History class="size-3.5" />
+                    <span>
+                        Histórico de envios ({{ deliveryHistory.length }})
+                    </span>
+                </button>
+            </div>
+
             <!-- Conteúdo rolável -->
             <div class="flex-1 space-y-4 overflow-y-auto px-6 py-4">
-                <!-- Formulário Inline para Incluir Destinatário -->
-                <div
-                    v-if="showAddForm"
-                    class="rounded-xl border border-border bg-muted/30 p-3"
-                >
-                    <form
-                        class="flex flex-wrap items-center gap-2"
-                        @submit.prevent="handleAddRecipient"
+                <template v-if="activeTab === 'recipients'">
+                    <!-- Formulário Inline para Incluir Destinatário -->
+                    <div
+                        v-if="showAddForm"
+                        class="rounded-xl border border-border bg-muted/30 p-3"
                     >
-                        <input
-                            v-model="newEmail"
-                            type="email"
-                            placeholder="E-mail do destinatário..."
-                            required
-                            class="h-8 min-w-[220px] flex-1 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
-                        />
-                        <input
-                            v-model="newName"
-                            type="text"
-                            placeholder="Nome (opcional)"
-                            class="h-8 w-48 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
-                        />
-                        <button
-                            type="submit"
-                            :disabled="isAdding || !newEmail.trim()"
-                            class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-50"
+                        <form
+                            class="flex flex-wrap items-center gap-2"
+                            @submit.prevent="handleAddRecipient"
                         >
-                            <Loader2
-                                v-if="isAdding"
-                                class="size-3.5 animate-spin"
+                            <input
+                                v-model="newEmail"
+                                type="email"
+                                placeholder="E-mail do destinatário..."
+                                required
+                                class="h-8 min-w-[220px] flex-1 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
                             />
-                            <Plus v-else class="size-3.5" />
-                            <span>Adicionar</span>
-                        </button>
-                    </form>
-                    <p
-                        v-if="errorMessage"
-                        class="mt-2 text-xs font-medium text-destructive"
+                            <input
+                                v-model="newName"
+                                type="text"
+                                placeholder="Nome (opcional)"
+                                class="h-8 w-48 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
+                            />
+                            <button
+                                type="submit"
+                                :disabled="isAdding || !newEmail.trim()"
+                                class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-50"
+                            >
+                                <Loader2
+                                    v-if="isAdding"
+                                    class="size-3.5 animate-spin"
+                                />
+                                <Plus v-else class="size-3.5" />
+                                <span>Adicionar</span>
+                            </button>
+                        </form>
+                        <p
+                            v-if="errorMessage"
+                            class="mt-2 text-xs font-medium text-destructive"
+                        >
+                            {{ errorMessage }}
+                        </p>
+                    </div>
+
+                    <!-- Tabela de Destinatários -->
+                    <div
+                        class="overflow-x-auto rounded-xl border border-border/80 bg-card"
                     >
-                        {{ errorMessage }}
-                    </p>
-                </div>
-
-                <!-- Tabela de Destinatários -->
-                <div
-                    class="overflow-x-auto rounded-xl border border-border/80 bg-card"
-                >
-                    <table class="w-full border-collapse text-left text-xs">
-                        <thead>
-                            <tr
-                                class="border-b border-border/70 bg-muted/35 text-[11px] font-semibold text-muted-foreground"
-                            >
-                                <th class="px-3.5 py-2.5">Destinatário</th>
-                                <th class="px-3.5 py-2.5">E-mail</th>
-                                <th class="px-3.5 py-2.5">Último envio</th>
-                                <th class="px-3.5 py-2.5">
-                                    Primeiro acesso pelo link
-                                </th>
-                                <th class="px-3.5 py-2.5 text-right">Ações</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-border/60">
-                            <tr
-                                v-for="rec in activeRecipients"
-                                :key="rec.id"
-                                class="transition-colors hover:bg-muted/20"
-                            >
-                                <!-- Destinatário -->
-                                <td class="px-3.5 py-3 align-top">
-                                    <div class="font-semibold text-foreground">
-                                        {{ rec.name }}
-                                    </div>
-                                </td>
-
-                                <!-- E-mail -->
-                                <td
-                                    class="px-3.5 py-3 align-top break-all text-muted-foreground"
+                        <table class="w-full border-collapse text-left text-xs">
+                            <thead>
+                                <tr
+                                    class="border-b border-border/70 bg-muted/35 text-[11px] font-semibold text-muted-foreground"
                                 >
-                                    {{ rec.email }}
-                                </td>
+                                    <th class="px-3.5 py-2.5">Destinatário</th>
+                                    <th class="px-3.5 py-2.5">E-mail</th>
+                                    <th class="px-3.5 py-2.5">Último envio</th>
+                                    <th class="px-3.5 py-2.5">Acessos</th>
+                                    <th class="px-3.5 py-2.5 text-right">
+                                        Ações
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-border/60">
+                                <tr
+                                    v-for="rec in activeRecipients"
+                                    :key="rec.id"
+                                    class="transition-colors hover:bg-muted/20"
+                                >
+                                    <!-- Destinatário -->
+                                    <td class="px-3.5 py-3 align-top">
+                                        <div
+                                            class="font-semibold text-foreground"
+                                        >
+                                            {{ rec.name }}
+                                        </div>
+                                    </td>
 
-                                <!-- Último envio -->
-                                <td class="px-3.5 py-3 align-top">
-                                    <template v-if="rec.is_queued">
-                                        <div
-                                            data-test="recipient-queued-status"
-                                            class="inline-flex items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-400"
-                                        >
-                                            <Loader2
-                                                class="size-3.5 animate-spin"
-                                            />
-                                            <span>Na fila para envio...</span>
-                                        </div>
-                                        <div
-                                            v-if="rec.last_sent_at"
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            Último:
-                                            {{
-                                                formatDateTime(rec.last_sent_at)
-                                            }}
-                                            · {{ rec.send_count }} envio{{
-                                                rec.send_count > 1 ? 's' : ''
-                                            }}
-                                        </div>
-                                        <div
-                                            v-else
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            Processando disparo na fila
-                                        </div>
-                                    </template>
-                                    <template v-else-if="rec.last_sent_at">
-                                        <div
-                                            class="font-semibold text-emerald-700 dark:text-emerald-400"
-                                        >
-                                            {{
-                                                formatDateTime(rec.last_sent_at)
-                                            }}
-                                        </div>
-                                        <div
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            {{ rec.send_count }} envio{{
-                                                rec.send_count > 1 ? 's' : ''
-                                            }}
-                                            registrado{{
-                                                rec.send_count > 1 ? 's' : ''
-                                            }}
-                                        </div>
-                                    </template>
-                                    <template v-else-if="rec.last_failed_at">
-                                        <div
-                                            class="font-semibold text-destructive"
-                                        >
-                                            Falha no envio
-                                        </div>
-                                        <div
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            {{
-                                                formatDateTime(
-                                                    rec.last_failed_at,
-                                                )
-                                            }}
-                                        </div>
-                                    </template>
-                                    <template v-else>
-                                        <div
-                                            class="font-semibold text-amber-700 dark:text-amber-400"
-                                        >
-                                            Nenhum envio registrado
-                                        </div>
-                                        <div
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            {{
-                                                reportStatus === 'completed'
-                                                    ? 'Aguardando disparo do e-mail'
-                                                    : 'O relatório ainda não foi emitido'
-                                            }}
-                                        </div>
-                                    </template>
-                                </td>
-
-                                <!-- Primeiro acesso pelo link -->
-                                <td class="px-3.5 py-3 align-top">
-                                    <template
-                                        v-if="
-                                            rec.first_accessed_at ||
-                                            rec.last_accessed_at
-                                        "
+                                    <!-- E-mail -->
+                                    <td
+                                        class="px-3.5 py-3 align-top break-all text-muted-foreground"
                                     >
-                                        <div
-                                            class="font-semibold text-emerald-700 dark:text-emerald-400"
-                                        >
-                                            {{
-                                                formatDateTime(
-                                                    rec.first_accessed_at ||
-                                                        rec.last_accessed_at,
-                                                )
-                                            }}
-                                        </div>
-                                        <div
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            <span
-                                                v-if="
-                                                    rec.first_accessed_ip ||
-                                                    rec.last_accessed_ip
-                                                "
+                                        {{ rec.email }}
+                                    </td>
+
+                                    <!-- Último envio -->
+                                    <td class="px-3.5 py-3 align-top">
+                                        <template v-if="rec.is_queued">
+                                            <div
+                                                data-test="recipient-queued-status"
+                                                class="inline-flex items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-400"
                                             >
-                                                IP:
-                                                {{
-                                                    rec.first_accessed_ip ||
-                                                    rec.last_accessed_ip
-                                                }}
-                                            </span>
-                                            <span
-                                                v-if="
-                                                    (rec.access_count ?? 0) > 1
-                                                "
-                                            >
-                                                <template
-                                                    v-if="
-                                                        rec.first_accessed_ip ||
-                                                        rec.last_accessed_ip
-                                                    "
+                                                <Loader2
+                                                    class="size-3.5 animate-spin"
+                                                />
+                                                <span
+                                                    >Na fila para envio...</span
                                                 >
-                                                    ·
-                                                </template>
-                                                {{ rec.access_count }} acessos
-                                            </span>
-                                        </div>
-                                    </template>
-                                    <template v-else>
-                                        <div
-                                            class="font-semibold text-amber-700 dark:text-amber-400"
+                                            </div>
+                                            <div
+                                                v-if="rec.last_sent_at"
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                Último:
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_sent_at,
+                                                    )
+                                                }}
+                                                · {{ rec.send_count }} envio{{
+                                                    rec.send_count > 1
+                                                        ? 's'
+                                                        : ''
+                                                }}
+                                            </div>
+                                            <div
+                                                v-else
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                Processando disparo na fila
+                                            </div>
+                                        </template>
+                                        <template v-else-if="rec.last_sent_at">
+                                            <div
+                                                class="font-semibold text-emerald-700 dark:text-emerald-400"
+                                            >
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_sent_at,
+                                                    )
+                                                }}
+                                            </div>
+                                            <div
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                {{ rec.send_count }} envio{{
+                                                    rec.send_count > 1
+                                                        ? 's'
+                                                        : ''
+                                                }}
+                                                registrado{{
+                                                    rec.send_count > 1
+                                                        ? 's'
+                                                        : ''
+                                                }}
+                                            </div>
+                                        </template>
+                                        <template
+                                            v-else-if="rec.last_failed_at"
                                         >
-                                            Sem acesso registrado
-                                        </div>
-                                        <div
-                                            class="mt-0.5 text-[11px] text-muted-foreground"
-                                        >
-                                            Disponível após emissão e acesso ao
-                                            link
-                                        </div>
-                                    </template>
-                                </td>
+                                            <div
+                                                class="font-semibold text-destructive"
+                                            >
+                                                Falha no envio
+                                            </div>
+                                            <div
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_failed_at,
+                                                    )
+                                                }}
+                                            </div>
+                                        </template>
+                                        <template v-else>
+                                            <div
+                                                class="font-semibold text-amber-700 dark:text-amber-400"
+                                            >
+                                                Nenhum envio registrado
+                                            </div>
+                                            <div
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                {{
+                                                    reportStatus === 'completed'
+                                                        ? 'Aguardando disparo do e-mail'
+                                                        : 'O relatório ainda não foi emitido'
+                                                }}
+                                            </div>
+                                        </template>
+                                    </td>
 
-                                <!-- Ações -->
-                                <td class="px-3.5 py-3 align-top">
-                                    <div
-                                        class="flex items-center justify-end gap-1.5"
-                                    >
-                                        <button
-                                            type="button"
-                                            :disabled="
-                                                reportStatus !== 'completed' ||
-                                                resendingRecipientId === rec.id
-                                            "
-                                            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[11.5px] font-medium whitespace-nowrap text-foreground shadow-2xs transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
-                                            :title="
-                                                reportStatus === 'completed'
-                                                    ? 'Enviar ou reenviar e-mail com link individual'
-                                                    : 'Disponível após finalizar o relatório'
-                                            "
-                                            @click="
-                                                handleResendIndividual(rec.id)
+                                    <!-- Acessos -->
+                                    <td class="px-3.5 py-3 align-top">
+                                        <template
+                                            v-if="
+                                                rec.last_accessed_at ||
+                                                rec.first_accessed_at
                                             "
                                         >
-                                            <Loader2
+                                            <div
+                                                class="font-semibold text-emerald-700 dark:text-emerald-400"
+                                            >
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_accessed_at ||
+                                                            rec.first_accessed_at,
+                                                    )
+                                                }}
+                                            </div>
+                                            <div
                                                 v-if="
+                                                    (rec.access_count ?? 0) >
+                                                        1 &&
+                                                    rec.first_accessed_at
+                                                "
+                                                class="mt-0.5 text-[10.5px] text-muted-foreground"
+                                            >
+                                                1º:
+                                                {{
+                                                    formatDateTime(
+                                                        rec.first_accessed_at,
+                                                    )
+                                                }}
+                                            </div>
+                                            <div
+                                                class="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground"
+                                            >
+                                                <span
+                                                    v-if="
+                                                        rec.last_accessed_ip ||
+                                                        rec.first_accessed_ip
+                                                    "
+                                                    class="font-mono"
+                                                >
+                                                    IP:
+                                                    {{
+                                                        rec.last_accessed_ip ||
+                                                        rec.first_accessed_ip
+                                                    }}
+                                                </span>
+                                                <span
+                                                    v-if="
+                                                        (rec.token_access_count ??
+                                                            0) > 0
+                                                    "
+                                                    class="inline-flex items-center gap-0.5 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
+                                                >
+                                                    <Link2 class="size-2.5" />
+                                                    <span>
+                                                        Link ({{
+                                                            rec.token_access_count
+                                                        }})
+                                                    </span>
+                                                </span>
+                                                <span
+                                                    v-if="
+                                                        (rec.authenticated_access_count ??
+                                                            0) > 0
+                                                    "
+                                                    class="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                                                >
+                                                    <ShieldCheck
+                                                        class="size-2.5"
+                                                    />
+                                                    <span>
+                                                        Portal ({{
+                                                            rec.authenticated_access_count
+                                                        }})
+                                                    </span>
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="mt-1 text-[10.5px] font-medium text-primary hover:underline"
+                                                @click="
+                                                    openAccessLogsForRecipient(
+                                                        rec,
+                                                    )
+                                                "
+                                            >
+                                                Ver
+                                                {{ rec.access_count ?? 1 }}
+                                                acesso{{
+                                                    (rec.access_count ?? 1) ===
+                                                    1
+                                                        ? ''
+                                                        : 's'
+                                                }}
+                                            </button>
+                                        </template>
+                                        <template v-else>
+                                            <div
+                                                class="font-semibold text-amber-700 dark:text-amber-400"
+                                            >
+                                                Sem acesso registrado
+                                            </div>
+                                            <div
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                Disponível após emissão e acesso
+                                                ao relatório
+                                            </div>
+                                        </template>
+                                    </td>
+
+                                    <!-- Ações -->
+                                    <td class="px-3.5 py-3 align-top">
+                                        <div
+                                            class="flex items-center justify-end gap-1.5"
+                                        >
+                                            <button
+                                                type="button"
+                                                :disabled="
+                                                    reportStatus !==
+                                                        'completed' ||
                                                     resendingRecipientId ===
-                                                    rec.id
+                                                        rec.id
                                                 "
-                                                class="size-3.5 animate-spin"
-                                            />
-                                            <Mail v-else class="size-3.5" />
-                                            <span>Enviar / reenviar</span>
-                                        </button>
+                                                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[11.5px] font-medium whitespace-nowrap text-foreground shadow-2xs transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                                                :title="
+                                                    reportStatus === 'completed'
+                                                        ? 'Enviar ou reenviar e-mail com link individual'
+                                                        : 'Disponível após finalizar o relatório'
+                                                "
+                                                @click="
+                                                    handleResendIndividual(
+                                                        rec.id,
+                                                    )
+                                                "
+                                            >
+                                                <Loader2
+                                                    v-if="
+                                                        resendingRecipientId ===
+                                                        rec.id
+                                                    "
+                                                    class="size-3.5 animate-spin"
+                                                />
+                                                <Mail v-else class="size-3.5" />
+                                                <span>Enviar / reenviar</span>
+                                            </button>
 
-                                        <button
-                                            v-if="rec.public_url"
-                                            type="button"
-                                            class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-muted hover:text-foreground"
-                                            :title="
-                                                copiedRecipientId === rec.id
-                                                    ? 'Link copiado!'
-                                                    : 'Copiar link individual de acesso'
-                                            "
-                                            @click="copyLink(rec)"
-                                        >
-                                            <Check
-                                                v-if="
+                                            <button
+                                                v-if="rec.public_url"
+                                                type="button"
+                                                class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-muted hover:text-foreground"
+                                                :title="
                                                     copiedRecipientId === rec.id
+                                                        ? 'Link copiado!'
+                                                        : 'Copiar link individual de acesso'
                                                 "
-                                                class="size-3.5 text-emerald-600"
-                                            />
-                                            <Copy v-else class="size-3.5" />
-                                        </button>
+                                                @click="copyLink(rec)"
+                                            >
+                                                <Check
+                                                    v-if="
+                                                        copiedRecipientId ===
+                                                        rec.id
+                                                    "
+                                                    class="size-3.5 text-emerald-600"
+                                                />
+                                                <Copy v-else class="size-3.5" />
+                                            </button>
 
-                                        <a
-                                            v-if="rec.public_url"
-                                            :href="rec.public_url"
-                                            target="_blank"
-                                            class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-muted hover:text-foreground"
-                                            title="Abrir relatório deste destinatário em nova aba"
-                                        >
-                                            <ExternalLink class="size-3.5" />
-                                        </a>
+                                            <a
+                                                v-if="rec.public_url"
+                                                :href="rec.public_url"
+                                                target="_blank"
+                                                class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-muted hover:text-foreground"
+                                                title="Abrir relatório deste destinatário em nova aba"
+                                            >
+                                                <ExternalLink
+                                                    class="size-3.5"
+                                                />
+                                            </a>
 
-                                        <button
-                                            type="button"
-                                            :disabled="
-                                                removingRecipientId === rec.id
-                                            "
-                                            class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-destructive/10 hover:text-destructive"
-                                            title="Remover destinatário"
-                                            @click="
-                                                handleRemoveRecipient(rec.id)
-                                            "
-                                        >
-                                            <Loader2
-                                                v-if="
+                                            <button
+                                                type="button"
+                                                :disabled="
                                                     removingRecipientId ===
                                                     rec.id
                                                 "
-                                                class="size-3.5 animate-spin"
-                                            />
-                                            <Trash2 v-else class="size-3.5" />
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <tr v-if="activeRecipients.length === 0">
-                                <td
-                                    colspan="5"
-                                    class="px-4 py-8 text-center text-xs text-muted-foreground"
-                                >
-                                    Nenhum destinatário ativo no momento. Clique
-                                    em <strong>Incluir destinatário</strong>
-                                    acima.
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <!-- Histórico de Envios / Reenvios -->
-                <div class="rounded-xl border border-border/70 bg-muted/15">
-                    <button
-                        type="button"
-                        data-test="delivery-history-toggle"
-                        class="flex w-full items-center gap-1.5 px-3.5 py-2.5 text-left text-xs font-semibold text-primary transition hover:bg-muted/30"
-                        @click="showHistory = !showHistory"
-                    >
-                        <ChevronRight
-                            class="size-3.5 transition-transform"
-                            :class="showHistory ? 'rotate-90' : ''"
-                        />
-                        <span>
-                            Histórico de envios / reenvios ({{
-                                deliveryHistory.length
-                            }})
-                        </span>
-                    </button>
-
-                    <div
-                        v-if="showHistory"
-                        class="border-t border-border/60 px-3.5 py-2.5"
-                    >
-                        <div
-                            v-if="deliveryHistory.length === 0"
-                            class="py-3 text-center text-xs text-muted-foreground"
-                        >
-                            Nenhum envio ou reenvio registrado para este
-                            relatório até o momento.
-                        </div>
-                        <div
-                            v-else
-                            class="max-h-56 space-y-1.5 overflow-y-auto"
-                        >
-                            <div
-                                v-for="entry in deliveryHistory"
-                                :key="entry.id"
-                                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs"
-                            >
-                                <div class="min-w-0 flex-1">
-                                    <div
-                                        class="flex flex-wrap items-center gap-1.5"
-                                    >
-                                        <span
-                                            class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                                            :class="
-                                                deliveryStatusClass(
-                                                    entry.status,
-                                                )
-                                            "
-                                        >
-                                            {{
-                                                deliveryStatusLabel(
-                                                    entry.status,
-                                                )
-                                            }}
-                                        </span>
-                                        <span
-                                            class="font-semibold text-foreground"
-                                        >
-                                            {{
-                                                deliveryTypeLabel(
-                                                    entry.delivery_type,
-                                                )
-                                            }}
-                                        </span>
-                                        <span
-                                            v-if="
-                                                entry.recipient_name ||
-                                                entry.recipient_email
-                                            "
-                                            class="text-muted-foreground"
-                                        >
-                                            ·
-                                            {{
-                                                entry.recipient_name ||
-                                                entry.recipient_email
-                                            }}
-                                            <template
-                                                v-if="
-                                                    entry.recipient_name &&
-                                                    entry.recipient_email
+                                                class="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-2xs transition hover:bg-destructive/10 hover:text-destructive"
+                                                title="Remover destinatário"
+                                                @click="
+                                                    handleRemoveRecipient(
+                                                        rec.id,
+                                                    )
                                                 "
                                             >
-                                                ({{ entry.recipient_email }})
-                                            </template>
-                                        </span>
-                                        <span
-                                            v-else-if="entry.recipient_count"
-                                            class="text-muted-foreground"
-                                        >
-                                            · {{ entry.recipient_count }}
-                                            destinatário(s)
-                                        </span>
-                                    </div>
-                                    <p
-                                        v-if="entry.error"
-                                        class="mt-1 text-[11px] text-destructive"
+                                                <Loader2
+                                                    v-if="
+                                                        removingRecipientId ===
+                                                        rec.id
+                                                    "
+                                                    class="size-3.5 animate-spin"
+                                                />
+                                                <Trash2
+                                                    v-else
+                                                    class="size-3.5"
+                                                />
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+
+                                <tr v-if="activeRecipients.length === 0">
+                                    <td
+                                        colspan="5"
+                                        class="px-4 py-8 text-center text-xs text-muted-foreground"
                                     >
-                                        Erro: {{ entry.error }}
-                                    </p>
+                                        Nenhum destinatário ativo no momento.
+                                        Clique em
+                                        <strong>Incluir destinatário</strong>
+                                        acima.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Destinatários Removidos/Revogados -->
+                    <details
+                        v-if="revokedRecipients.length > 0"
+                        class="rounded-xl border border-border/60 bg-muted/15 p-3 text-xs"
+                    >
+                        <summary
+                            class="cursor-pointer font-medium text-muted-foreground hover:text-foreground"
+                        >
+                            Destinatários removidos ({{
+                                revokedRecipients.length
+                            }})
+                        </summary>
+                        <div class="mt-2 space-y-1">
+                            <div
+                                v-for="rec in revokedRecipients"
+                                :key="rec.id"
+                                class="flex items-center justify-between rounded-lg px-2 py-1 text-muted-foreground"
+                            >
+                                <span class="truncate"
+                                    >{{ rec.name }} ({{ rec.email }})</span
+                                >
+                                <span
+                                    class="rounded bg-muted px-1.5 py-0.5 text-[10px]"
+                                    >Removido</span
+                                >
+                            </div>
+                        </div>
+                    </details>
+                </template>
+
+                <!-- Aba: Log de Acessos -->
+                <ReportAccessLogsPanel
+                    v-else-if="activeTab === 'access_logs'"
+                    :access-logs="accessLogs"
+                    :access-summary="accessSummary"
+                    :recipient-filter="accessRecipientFilter"
+                    @clear-recipient-filter="accessRecipientFilter = null"
+                />
+
+                <!-- Aba: Histórico de Envios / Reenvios -->
+                <div
+                    v-else-if="activeTab === 'delivery_history'"
+                    class="space-y-2"
+                >
+                    <div
+                        v-if="deliveryHistory.length === 0"
+                        class="rounded-xl border border-dashed border-border/70 py-10 text-center text-xs text-muted-foreground"
+                    >
+                        Nenhum envio ou reenvio registrado para este relatório
+                        até o momento.
+                    </div>
+                    <div v-else class="space-y-1.5">
+                        <div
+                            v-for="entry in deliveryHistory"
+                            :key="entry.id"
+                            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs"
+                        >
+                            <div class="min-w-0 flex-1">
+                                <div
+                                    class="flex flex-wrap items-center gap-1.5"
+                                >
+                                    <span
+                                        class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                        :class="
+                                            deliveryStatusClass(entry.status)
+                                        "
+                                    >
+                                        {{ deliveryStatusLabel(entry.status) }}
+                                    </span>
+                                    <span class="font-semibold text-foreground">
+                                        {{
+                                            deliveryTypeLabel(
+                                                entry.delivery_type,
+                                            )
+                                        }}
+                                    </span>
+                                    <span
+                                        v-if="
+                                            entry.recipient_name ||
+                                            entry.recipient_email
+                                        "
+                                        class="text-muted-foreground"
+                                    >
+                                        ·
+                                        {{
+                                            entry.recipient_name ||
+                                            entry.recipient_email
+                                        }}
+                                        <template
+                                            v-if="
+                                                entry.recipient_name &&
+                                                entry.recipient_email
+                                            "
+                                        >
+                                            ({{ entry.recipient_email }})
+                                        </template>
+                                    </span>
+                                    <span
+                                        v-else-if="entry.recipient_count"
+                                        class="text-muted-foreground"
+                                    >
+                                        · {{ entry.recipient_count }}
+                                        destinatário(s)
+                                    </span>
+                                </div>
+                                <p
+                                    v-if="entry.error"
+                                    class="mt-1 text-[11px] text-destructive"
+                                >
+                                    Erro: {{ entry.error }}
+                                </p>
+                            </div>
+                            <div
+                                class="shrink-0 text-right text-[11px] text-muted-foreground"
+                            >
+                                <div>
+                                    {{ formatDateTime(entry.created_at) }}
                                 </div>
                                 <div
-                                    class="shrink-0 text-right text-[11px] text-muted-foreground"
+                                    v-if="
+                                        entry.actor && entry.actor !== 'Sistema'
+                                    "
+                                    class="text-[10px]"
                                 >
-                                    <div>
-                                        {{ formatDateTime(entry.created_at) }}
-                                    </div>
-                                    <div
-                                        v-if="
-                                            entry.actor &&
-                                            entry.actor !== 'Sistema'
-                                        "
-                                        class="text-[10px]"
-                                    >
-                                        por {{ entry.actor }}
-                                    </div>
+                                    por {{ entry.actor }}
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
-
-                <!-- Destinatários Removidos/Revogados -->
-                <details
-                    v-if="revokedRecipients.length > 0"
-                    class="rounded-xl border border-border/60 bg-muted/15 p-3 text-xs"
-                >
-                    <summary
-                        class="cursor-pointer font-medium text-muted-foreground hover:text-foreground"
-                    >
-                        Destinatários removidos ({{ revokedRecipients.length }})
-                    </summary>
-                    <div class="mt-2 space-y-1">
-                        <div
-                            v-for="rec in revokedRecipients"
-                            :key="rec.id"
-                            class="flex items-center justify-between rounded-lg px-2 py-1 text-muted-foreground"
-                        >
-                            <span class="truncate"
-                                >{{ rec.name }} ({{ rec.email }})</span
-                            >
-                            <span
-                                class="rounded bg-muted px-1.5 py-0.5 text-[10px]"
-                                >Removido</span
-                            >
-                        </div>
-                    </div>
-                </details>
             </div>
 
             <!-- Rodapé Informativo -->
@@ -852,8 +1014,9 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                 class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-6 py-3 text-[11px] text-muted-foreground"
             >
                 <span>
-                    Cada destinatário recebe um link individual. O acesso pelo
-                    link registra automaticamente data, hora e IP.
+                    Acessos via link individual e portal autenticado registram
+                    data, hora, IP e dispositivo automaticamente
+                    (recarregamentos são ignorados).
                 </span>
                 <button
                     type="button"

@@ -3,6 +3,7 @@
 namespace App\Features\Reports\Http\Controllers;
 
 use App\Features\Reports\Services\ConsolidatedReportService;
+use App\Features\Reports\Services\ReportAccessLogService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -14,10 +15,11 @@ class PublicReportController extends Controller
         Request $request,
         string $token,
         ConsolidatedReportService $reports,
+        ReportAccessLogService $accessLogs,
     ): Response {
         $recipient = $reports->recipient($token);
         $view = $reports->publicView($recipient);
-        $reports->recordPublicAccess($recipient, $request->ip(), $request->userAgent());
+        $accessLogs->recordTokenAccess($recipient, $request);
 
         $response = Inertia::render('Reports/Public', $view)->toResponse($request);
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow');

@@ -3,7 +3,6 @@
 namespace App\Features\Reports\Services;
 
 use App\Features\DataTable\Services\DataTableDataBuilder;
-use App\Features\Reports\Events\ReportDeliveryUpdatedEvent;
 use App\Models\MonitoredSystem;
 use App\Models\Parameter;
 use App\Models\ParameterValue;
@@ -30,7 +29,10 @@ class ConsolidatedReportService
     /** @var list<string> */
     public const SERIES_PALETTE = ['#2563EB', '#E11D48', '#059669', '#D97706', '#7C3AED'];
 
-    public function __construct(private DataTableDataBuilder $dataBuilder) {}
+    public function __construct(
+        private DataTableDataBuilder $dataBuilder,
+        private ReportAccessLogService $accessLogs,
+    ) {}
 
     /**
      * Resolve distinct colors for series without a saved color while preserving saved ones.
@@ -1451,35 +1453,7 @@ class ConsolidatedReportService
 
     public function recordPublicAccess(ReportRecipient $recipient, ?string $ip = null, ?string $userAgent = null): void
     {
-        $now = now();
-        $attributes = [
-            'last_accessed_at' => $now,
-            'last_accessed_ip' => $ip,
-            'access_count' => $recipient->access_count + 1,
-        ];
-
-        if ($recipient->first_accessed_at === null) {
-            $attributes['first_accessed_at'] = $now;
-            $attributes['first_accessed_ip'] = $ip;
-        }
-
-        $recipient->update($attributes);
-
-        $metadata = array_filter([
-            'ip' => $ip,
-            'user_agent' => $userAgent !== null ? mb_substr($userAgent, 0, 255) : null,
-            'email' => $recipient->email,
-        ], fn (mixed $value): bool => $value !== null && $value !== '');
-
-        $this->record($recipient->report, 'public.accessed', recipient: $recipient, metadata: $metadata);
-
-        ReportDeliveryUpdatedEvent::dispatchSafely(
-            reportId: $recipient->report_id,
-            recipientId: $recipient->id,
-            status: 'accessed',
-            recipientName: $recipient->name,
-            recipientEmail: $recipient->email,
-        );
+        $this->accessLogs->persistTokenAccess($recipient, $ip, $userAgent);
     }
 
     /**
@@ -1487,7 +1461,16 @@ class ConsolidatedReportService
      * @return array{
      *     recipients: list<array<string, mixed>>,
      *     activeRecipientsCount: int,
-     *     deliveryHistory: list<array<string, mixed>>
+     *     deliveryHistory: list<array<string, mixed>>,
+     *     accessLogs: list<array<string, mixed>>,
+     *     accessSummary: array{
+     *         total_accesses: int,
+     *         unique_visitors: int,
+     *         token_accesses: int,
+     *         authenticated_accesses: int,
+     *         token_unique_visitors: int,
+     *         authenticated_unique_visitors: int
+     *     }
      * }
      */
     private function deliveryProps(Report $report, ?Collection $recipients = null): array
@@ -1501,6 +1484,8 @@ class ConsolidatedReportService
             ->get();
 
         $pendingRecipientIds = $this->pendingQueuedRecipientIds($deliveryActivities);
+        $accessData = $this->accessLogs->deliveryAccessProps($report);
+        $channelCounts = $accessData['recipientChannelCounts'];
 
         return [
             'recipients' => array_values(
@@ -1508,11 +1493,15 @@ class ConsolidatedReportService
                     fn (ReportRecipient $recipient): array => $this->serializeRecipient(
                         $recipient,
                         isset($pendingRecipientIds[$recipient->id]) && $recipient->revoked_at === null,
+                        $channelCounts[$recipient->id]['token'] ?? 0,
+                        $channelCounts[$recipient->id]['authenticated'] ?? 0,
                     ),
                 )->all(),
             ),
             'activeRecipientsCount' => $recipients->whereNull('revoked_at')->count(),
             'deliveryHistory' => $this->formatDeliveryHistory($deliveryActivities),
+            'accessLogs' => $accessData['accessLogs'],
+            'accessSummary' => $accessData['accessSummary'],
         ];
     }
 
@@ -1575,8 +1564,12 @@ class ConsolidatedReportService
     /**
      * @return array<string, mixed>
      */
-    private function serializeRecipient(ReportRecipient $recipient, bool $isQueued = false): array
-    {
+    private function serializeRecipient(
+        ReportRecipient $recipient,
+        bool $isQueued = false,
+        int $tokenAccessCount = 0,
+        int $authenticatedAccessCount = 0,
+    ): array {
         return [
             'id' => $recipient->id,
             'user_id' => $recipient->user_id,
@@ -1590,6 +1583,8 @@ class ConsolidatedReportService
             'last_accessed_at' => $recipient->last_accessed_at?->toIso8601String(),
             'last_accessed_ip' => $recipient->last_accessed_ip,
             'access_count' => $recipient->access_count,
+            'token_access_count' => $tokenAccessCount,
+            'authenticated_access_count' => $authenticatedAccessCount,
             'last_sent_at' => $recipient->last_sent_at?->toIso8601String(),
             'last_failed_at' => $recipient->last_failed_at?->toIso8601String(),
             'send_count' => $recipient->send_count,

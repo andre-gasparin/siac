@@ -8,6 +8,10 @@ import type {
     ReportRecipientItem,
 } from '@/features/reports/components/ReportRecipientsModal.vue';
 import { useReportDeliverySync } from '@/features/reports/composables/useReportDeliverySync';
+import type {
+    ReportAccessLogEntry,
+    ReportAccessSummary,
+} from '@/features/reports/types';
 import {
     store as storePreviewComment,
     update as updatePreviewComment,
@@ -101,6 +105,8 @@ const props = defineProps<{
     dataBySystem: Record<number, ReportData>;
     recipients?: ReportRecipientItem[];
     deliveryHistory?: DeliveryHistoryEntry[];
+    accessLogs?: ReportAccessLogEntry[];
+    accessSummary?: ReportAccessSummary;
     recipient?: RecipientInfo | null;
     activeRecipientsCount?: number;
     currentTeam: Team;
@@ -116,6 +122,8 @@ useReportDeliverySync({
         'recipients',
         'activeRecipientsCount',
         'deliveryHistory',
+        'accessLogs',
+        'accessSummary',
     ],
 });
 
@@ -163,6 +171,7 @@ function getChartUrl(
             :recipients="recipients"
             :recipient="recipient"
             :active-recipients-count="activeRecipientsCount"
+            :access-summary="accessSummary"
             :current-team="currentTeam"
             :is-preview="true"
             :comment-submit-url-generator="getCommentSubmitUrl"
@@ -181,6 +190,8 @@ function getChartUrl(
             :show="recipientsOpen"
             :recipients="recipients ?? []"
             :delivery-history="deliveryHistory"
+            :access-logs="accessLogs"
+            :access-summary="accessSummary"
             :team-slug="currentTeam.slug"
             :report-id="report.id"
             :report-status="report.status"

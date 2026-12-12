@@ -121,6 +121,7 @@ function formatAction(activity: ActivityItem): string {
         'suggestion.rejected': 'Rejeitou sugestão da IA',
         'suggestion.dismissed': 'Rejeitou sugestão da IA',
         'public.accessed': 'Acessou o relatório público via link',
+        'user.accessed': 'Acessou o relatório autenticado no sistema',
         'report.created': 'Criou o relatório',
         'report.finalized': 'Finalizou o relatório',
         'delivery.queued': email
@@ -171,7 +172,7 @@ function getActionIcon(action: string) {
         return Mail;
     }
 
-    if (action === 'public.accessed') {
+    if (action === 'public.accessed' || action === 'user.accessed') {
         return Eye;
     }
 
@@ -184,6 +185,31 @@ function getActionIcon(action: string) {
     }
 
     return Clock3;
+}
+function formatAccessMetadata(activity: ActivityItem): string | null {
+    if (
+        activity.action !== 'public.accessed' &&
+        activity.action !== 'user.accessed'
+    ) {
+        return null;
+    }
+
+    const meta = activity.metadata ?? {};
+    const parts: string[] = [];
+
+    if (typeof meta.ip === 'string' && meta.ip.trim() !== '') {
+        parts.push(`IP: ${meta.ip.trim()}`);
+    }
+
+    const envParts = [meta.browser, meta.os].filter(
+        (val): val is string => typeof val === 'string' && val.trim() !== '',
+    );
+
+    if (envParts.length > 0) {
+        parts.push(envParts.join(' · '));
+    }
+
+    return parts.length > 0 ? parts.join(' · ') : null;
 }
 </script>
 
@@ -273,6 +299,12 @@ function getActionIcon(action: string) {
                         </div>
                         <p class="mt-0.5 text-xs text-foreground/90">
                             {{ formatAction(activity) }}
+                        </p>
+                        <p
+                            v-if="formatAccessMetadata(activity)"
+                            class="mt-0.5 font-mono text-[10.5px] text-muted-foreground"
+                        >
+                            {{ formatAccessMetadata(activity) }}
                         </p>
                     </div>
                 </div>

@@ -35,6 +35,7 @@ import {
 } from '@/features/reports/reportMetrics';
 import type { DeviationEntry } from '@/features/reports/reportMetrics';
 import type {
+    ReportAccessSummary,
     ReportTableData,
     ReportTableParameter,
 } from '@/features/reports/types';
@@ -102,6 +103,7 @@ const props = withDefaults(
         recipients?: RecipientInfo[];
         recipient?: RecipientInfo | null;
         activeRecipientsCount?: number;
+        accessSummary?: ReportAccessSummary;
         isPreview?: boolean;
         currentTeam?: Team;
         commentSubmitUrlGenerator: (systemItemId?: number) => string;
@@ -200,7 +202,9 @@ const sentRecipientsCount = computed(
 );
 
 const accessedRecipientsCount = computed(
-    () => props.recipients.filter((r) => Boolean(r.last_accessed_at)).length,
+    () =>
+        props.accessSummary?.total_accesses ??
+        props.recipients.filter((r) => Boolean(r.last_accessed_at)).length,
 );
 
 const queuedRecipientsCount = computed(

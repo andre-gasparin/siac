@@ -3,6 +3,7 @@
 namespace App\Features\Reports\Http\Controllers;
 
 use App\Features\Reports\Services\ConsolidatedReportService;
+use App\Features\Reports\Services\ReportAccessLogService;
 use App\Features\Reports\Services\ReportDeliveryService;
 use App\Http\Controllers\Controller;
 use App\Models\MonitoredSystem;
@@ -37,12 +38,18 @@ class UserReportController extends Controller
         Team $current_team,
         Report $report,
         ConsolidatedReportService $reports,
+        ReportAccessLogService $accessLogs,
     ): Response {
         abort_unless($report->team_id === $current_team->id, 404);
         abort_unless($report->status === 'completed', 404);
 
+        $user = $request->user();
+        if ($user !== null) {
+            $accessLogs->recordAuthenticatedAccess($report, $user, $request);
+        }
+
         return Inertia::render('Reports/UserShow', [
-            ...$reports->userView($current_team, $report, $request->user()),
+            ...$reports->userView($current_team, $report, $user),
             'currentTeam' => $current_team,
         ]);
     }

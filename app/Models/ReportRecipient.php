@@ -81,6 +81,12 @@ class ReportRecipient extends Model
         return $this->hasMany(ReportComment::class);
     }
 
+    /** @return HasMany<ReportAccessLog, $this> */
+    public function accessLogs(): HasMany
+    {
+        return $this->hasMany(ReportAccessLog::class);
+    }
+
     protected function casts(): array
     {
         return [

@@ -1007,6 +1007,8 @@ useReportDeliverySync({
         'intendedRecipients',
         'activeRecipientsCount',
         'deliveryHistory',
+        'accessLogs',
+        'accessSummary',
         'activities',
     ],
 });
@@ -1724,6 +1726,8 @@ onUnmounted(() => {
             :show="recipientsOpen"
             :recipients="recipients"
             :delivery-history="deliveryHistory"
+            :access-logs="accessLogs"
+            :access-summary="accessSummary"
             :team-slug="currentTeam.slug"
             :report-id="report.id"
             :report-status="report.status"

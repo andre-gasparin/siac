@@ -118,6 +118,12 @@ class Report extends Model
         return $this->hasMany(ReportActivity::class);
     }
 
+    /** @return HasMany<ReportAccessLog, $this> */
+    public function accessLogs(): HasMany
+    {
+        return $this->hasMany(ReportAccessLog::class);
+    }
+
     /** @return HasMany<ReportSuggestion, $this> */
     public function suggestions(): HasMany
     {
