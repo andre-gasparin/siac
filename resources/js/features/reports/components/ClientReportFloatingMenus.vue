@@ -31,7 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const VIEWPORT_MARGIN = 16;
-const PANEL_GAP = 12;
+const PANEL_GAP = 8;
 const PANEL_MAX_WIDTH = 324;
 
 const TABLE_COLUMN_OPTIONS: Array<{
@@ -246,7 +246,7 @@ defineExpose({
             role="toolbar"
             aria-label="Opções de visualização do relatório"
             aria-orientation="vertical"
-            class="inline-flex flex-col gap-1.5 rounded-2xl border border-border bg-card/95 p-1.5 shadow-lg ring-1 ring-black/5 backdrop-blur-sm dark:ring-white/5"
+            class="inline-flex flex-col gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-lg ring-1 ring-black/5 backdrop-blur-sm dark:ring-white/5"
         >
             <button
                 ref="organizationTriggerRef"
@@ -256,7 +256,7 @@ defineExpose({
                 aria-label="Organização do relatório"
                 title="Organização do relatório"
                 :aria-expanded="activeMenu === 'organization'"
-                class="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                 :class="
                     activeMenu === 'organization'
                         ? 'bg-primary text-primary-foreground shadow-sm'
@@ -264,7 +264,7 @@ defineExpose({
                 "
                 @click="toggleMenu('organization')"
             >
-                <Table2 class="size-[18px]" />
+                <Table2 class="size-4" />
             </button>
 
             <button
@@ -275,7 +275,7 @@ defineExpose({
                 aria-label="Elementos exibidos"
                 title="Elementos exibidos"
                 :aria-expanded="activeMenu === 'elements'"
-                class="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                 :class="
                     activeMenu === 'elements'
                         ? 'bg-primary text-primary-foreground shadow-sm'
@@ -283,7 +283,7 @@ defineExpose({
                 "
                 @click="toggleMenu('elements')"
             >
-                <Eye class="size-[18px]" />
+                <Eye class="size-4" />
             </button>
         </div>
 

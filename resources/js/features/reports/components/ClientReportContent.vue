@@ -747,11 +747,11 @@ function updateComment(
         :style="{ '--toolbar-height': `${toolbarHeight}px` }"
     >
         <div
-            class="mx-auto w-full min-w-0 p-4 lg:p-6"
+            class="mx-auto w-full min-w-0 py-4 lg:py-6"
             :class="
                 systems.length > 0
-                    ? 'max-w-[1696px] md:px-3.5'
-                    : 'max-w-[1640px]'
+                    ? 'max-w-[1756px] px-4 md:px-2'
+                    : 'max-w-[1640px] px-4 lg:px-6'
             "
         >
             <!-- Área Administrativa (exclusiva da Prévia do Administrador) -->
@@ -759,7 +759,7 @@ function updateComment(
                 v-if="isPreview"
                 aria-label="Área administrativa"
                 class="mb-4 rounded-xl border border-l-4 border-[var(--report-admin-border)] border-l-[var(--report-admin-accent)] bg-[var(--report-admin-bg)] p-4 text-[var(--report-admin-ink)] shadow-2xs"
-                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
+                :class="systems.length > 0 ? 'md:mx-[50px]' : ''"
             >
                 <div
                     class="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--report-admin-border)] pb-2.5"
@@ -906,13 +906,13 @@ function updateComment(
                 ref="dockAnchorRef"
                 aria-hidden="true"
                 class="h-0 [overflow-anchor:none]"
-                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
+                :class="systems.length > 0 ? 'md:mx-[50px]' : ''"
             />
             <div
                 ref="dockRef"
                 data-test="report-dock"
                 class="sticky top-0 z-30 -mt-1 mb-4 space-y-2 bg-background pt-1 pb-1 [overflow-anchor:none]"
-                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
+                :class="systems.length > 0 ? 'md:mx-[50px]' : ''"
             >
                 <!-- Cabeçalho Institucional do Relatório -->
                 <header
@@ -1129,7 +1129,7 @@ function updateComment(
                 aria-hidden="true"
                 data-test="report-dock-spacer"
                 class="pointer-events-none [overflow-anchor:none]"
-                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
+                :class="systems.length > 0 ? 'md:mx-[50px]' : ''"
                 :style="{ height: `${dockSpacerHeight}px` }"
             />
 
@@ -1137,7 +1137,7 @@ function updateComment(
                 class="min-w-0"
                 :class="
                     systems.length > 0
-                        ? 'md:grid md:grid-cols-[48px_minmax(0,1fr)] md:gap-x-3.5'
+                        ? 'md:grid md:grid-cols-[42px_minmax(0,1fr)_42px] md:gap-x-2'
                         : ''
                 "
             >
