@@ -830,3 +830,134 @@ test('lateral navigation hides layout switcher, prompts popover with save or dis
     $page->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 });
+
+test('report preview and inline preview match editor image vertical spacing', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Água Clarificada',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 14/12/2026',
+        'date_reference' => '2026-12-14',
+        'status' => 'draft',
+    ]);
+
+    $svgImage = 'data:image/svg+xml;base64,'.base64_encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="160"><rect width="360" height="160" fill="#111827"/></svg>'
+    );
+
+    $html = '<p><span data-report-icon="info" class="report-icon report-icon-info"><img src="/images/report-icons/informacao.svg" alt="Informação" width="20" height="20" class="siac-marcador" draggable="false" /></span>paragrafo antes da imagem</p>'
+        .'<img src="'.$svgImage.'" width="360px" />'
+        .'<p>Teste paragrafo depois</p>';
+
+    ReportItem::create([
+        'report_id' => $report->id,
+        'monitored_system_id' => $system->id,
+        'show_data_results' => true,
+        'hide_data' => false,
+        'comment' => $html,
+        'document' => [
+            'type' => 'doc',
+            'content' => [
+                [
+                    'type' => 'paragraph',
+                    'content' => [
+                        ['type' => 'reportIcon', 'attrs' => ['kind' => 'info']],
+                        ['type' => 'text', 'text' => 'paragrafo antes da imagem'],
+                    ],
+                ],
+                [
+                    'type' => 'image',
+                    'attrs' => [
+                        'src' => $svgImage,
+                        'width' => '360px',
+                    ],
+                ],
+                [
+                    'type' => 'paragraph',
+                    'content' => [
+                        ['type' => 'text', 'text' => 'Teste paragrafo depois'],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->actingAs($admin);
+
+    $measureScript = <<<'JS'
+        (containerSelector) => {
+            const root = document.querySelector(containerSelector);
+            if (!root) return null;
+            const paragraphs = Array.from(root.querySelectorAll('p'));
+            const before = paragraphs.find((p) => p.textContent?.includes('paragrafo antes da imagem'));
+            const after = paragraphs.find((p) => p.textContent?.includes('Teste paragrafo depois'));
+            const img = root.querySelector('img:not(.siac-marcador)');
+            const marker = root.querySelector('img.siac-marcador');
+            if (!before || !after || !img || !marker) return null;
+            const beforeRect = before.getBoundingClientRect();
+            const imgRect = img.getBoundingClientRect();
+            const afterRect = after.getBoundingClientRect();
+            const imgStyle = window.getComputedStyle(img);
+            const markerStyle = window.getComputedStyle(marker);
+            return {
+                gapTop: imgRect.top - beforeRect.bottom,
+                gapBottom: afterRect.top - imgRect.bottom,
+                imgHeight: imgRect.height,
+                imgBorderRadius: parseFloat(imgStyle.borderRadius),
+                markerDisplay: markerStyle.display,
+                markerMarginTop: parseFloat(markerStyle.marginTop),
+                markerMarginBottom: parseFloat(markerStyle.marginBottom),
+            };
+        }
+    JS;
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertPresent('[data-test="system-comment-preview"] .report-rich-text img:not(.siac-marcador)')
+        ->assertNoJavaScriptErrors();
+
+    $inlineMetrics = $page->script("({$measureScript})('[data-test=\"system-comment-preview\"] .report-rich-text')");
+
+    $page->click('[data-test="edit-system-comment"]')
+        ->assertPresent('[data-test="report-editor-content"] [data-report-image-node] img')
+        ->assertNoJavaScriptErrors();
+
+    $editorMetrics = $page->script("({$measureScript})('[data-test=\"report-editor-content\"]')");
+
+    $previewPage = visit(route('reports.preview', [$team, $report]))
+        ->assertPresent('.report-comment-content .report-rich-text img:not(.siac-marcador)')
+        ->assertNoJavaScriptErrors();
+
+    $reportPreviewMetrics = $previewPage->script("({$measureScript})('.report-comment-content .report-rich-text')");
+
+    expect($editorMetrics)->not->toBeNull()
+        ->and($inlineMetrics)->not->toBeNull()
+        ->and($reportPreviewMetrics)->not->toBeNull()
+        ->and($inlineMetrics['imgHeight'])->toBeGreaterThan(100)
+        ->and($inlineMetrics['imgBorderRadius'])->toBeGreaterThan(0)
+        ->and($inlineMetrics['gapTop'])->toBeGreaterThanOrEqual(16)
+        ->and($inlineMetrics['gapBottom'])->toBeGreaterThanOrEqual(16)
+        ->and(abs($inlineMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(4)
+        ->and(abs($inlineMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(4)
+        ->and($inlineMetrics['markerDisplay'])->toBe('inline-block')
+        ->and($inlineMetrics['markerMarginTop'])->toBe(0.0)
+        ->and($inlineMetrics['markerMarginBottom'])->toBe(0.0)
+        ->and($reportPreviewMetrics['imgBorderRadius'])->toBeGreaterThan(0)
+        ->and($reportPreviewMetrics['gapTop'])->toBeGreaterThanOrEqual(16)
+        ->and($reportPreviewMetrics['gapBottom'])->toBeGreaterThanOrEqual(16)
+        ->and(abs($reportPreviewMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(4)
+        ->and(abs($reportPreviewMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(4)
+        ->and($reportPreviewMetrics['markerDisplay'])->toBe('inline-block')
+        ->and($reportPreviewMetrics['markerMarginTop'])->toBe(0.0)
+        ->and($reportPreviewMetrics['markerMarginBottom'])->toBe(0.0);
+});

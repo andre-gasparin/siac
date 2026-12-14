@@ -432,6 +432,20 @@
     margin-bottom: 0.5em;
 }
 
+.report-rich-text
+    :where(
+        img:not(.siac-marcador):not(.report-icon img):not(
+                [data-report-image-node] img
+            )
+    ) {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-block: 1.25rem;
+    border-radius: var(--radius-md);
+    object-fit: contain;
+}
+
 .report-rich-text > :last-child {
     margin-bottom: 0;
 }
