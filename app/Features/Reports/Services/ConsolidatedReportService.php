@@ -1259,9 +1259,6 @@ class ConsolidatedReportService
             ->firstOrFail();
 
         abort_unless($recipient->report->status === 'completed', 404);
-        if ($recipient->user_id !== null) {
-            abort_unless($recipient->report->team->members()->whereKey($recipient->user_id)->exists(), 403);
-        }
 
         return $recipient;
     }
@@ -1483,7 +1480,7 @@ class ConsolidatedReportService
             ->limit(100)
             ->get();
 
-        $pendingRecipientIds = $this->pendingQueuedRecipientIds($deliveryActivities);
+        $pendingRecipientIds = $this->pendingQueuedRecipientIds($report, $recipients);
         $accessData = $this->accessLogs->deliveryAccessProps($report);
         $channelCounts = $accessData['recipientChannelCounts'];
 
@@ -1506,11 +1503,18 @@ class ConsolidatedReportService
     }
 
     /**
-     * @param  Collection<int, ReportActivity>  $activities
+     * @param  Collection<int, ReportRecipient>  $recipients
      * @return array<int, true>
      */
-    private function pendingQueuedRecipientIds(Collection $activities): array
+    private function pendingQueuedRecipientIds(Report $report, Collection $recipients): array
     {
+        $cutoff = now()->subMinutes(30);
+        $activities = $report->activities()
+            ->whereIn('action', ['delivery.queued', 'delivery.sent', 'delivery.failed'])
+            ->where('created_at', '>=', $cutoff)
+            ->latest('id')
+            ->get(['id', 'report_recipient_id', 'action', 'metadata', 'created_at']);
+
         $completedByBatch = [];
         foreach ($activities as $activity) {
             if (! in_array($activity->action, ['delivery.sent', 'delivery.failed'], true)) {
@@ -1525,15 +1529,11 @@ class ConsolidatedReportService
             }
         }
 
-        $cutoff = now()->subMinutes(30);
+        $recipientsById = $recipients->keyBy('id');
         $pending = [];
 
         foreach ($activities as $activity) {
-            if ($activity->action !== 'delivery.queued') {
-                continue;
-            }
-
-            if ($activity->created_at === null || $activity->created_at->lt($cutoff)) {
+            if ($activity->action !== 'delivery.queued' || $activity->created_at === null) {
                 continue;
             }
 
@@ -1552,9 +1552,19 @@ class ConsolidatedReportService
             }
 
             foreach ($targetIds as $recipientId) {
-                if ($recipientId > 0 && ! isset($completedByBatch[$batch][$recipientId])) {
-                    $pending[$recipientId] = true;
+                if ($recipientId <= 0 || isset($completedByBatch[$batch][$recipientId])) {
+                    continue;
                 }
+
+                $recipient = $recipientsById->get($recipientId);
+                if ($recipient !== null && (
+                    ($recipient->last_sent_at !== null && $recipient->last_sent_at->gt($activity->created_at))
+                    || ($recipient->last_failed_at !== null && $recipient->last_failed_at->gt($activity->created_at))
+                )) {
+                    continue;
+                }
+
+                $pending[$recipientId] = true;
             }
         }
 

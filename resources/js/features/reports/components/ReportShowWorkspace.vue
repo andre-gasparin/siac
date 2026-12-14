@@ -998,6 +998,13 @@ const queuedRecipientsCount = computed(
             .length,
 );
 
+const failedRecipientsCount = computed(
+    () =>
+        props.recipients.filter(
+            (r) => !r.revoked_at && !r.is_queued && Boolean(r.last_failed_at),
+        ).length,
+);
+
 useReportDeliverySync({
     reportId: () => props.report.id,
     recipients: () => props.recipients,
@@ -1388,6 +1395,7 @@ onUnmounted(() => {
                 :intended-recipients-count="intendedRecipients.length"
                 :active-recipients-count="resolvedActiveRecipientsCount"
                 :queued-recipients-count="queuedRecipientsCount"
+                :failed-recipients-count="failedRecipientsCount"
                 :issuer-name="issuerName"
                 :pending-date="pendingDate"
                 :date-prompt="datePrompt"

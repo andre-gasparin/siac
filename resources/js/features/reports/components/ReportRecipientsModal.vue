@@ -2,6 +2,7 @@
 import { router } from '@inertiajs/vue3';
 import {
     Activity,
+    AlertTriangle,
     Check,
     Copy,
     ExternalLink,
@@ -154,10 +155,18 @@ const queuedCount = computed(
     () => activeRecipients.value.filter((r) => Boolean(r.is_queued)).length,
 );
 
+const failedCount = computed(
+    () =>
+        activeRecipients.value.filter(
+            (r) => !r.is_queued && Boolean(r.last_failed_at),
+        ).length,
+);
+
 const pendingSendCount = computed(
     () =>
-        activeRecipients.value.filter((r) => r.send_count === 0 && !r.is_queued)
-            .length,
+        activeRecipients.value.filter(
+            (r) => r.send_count === 0 && !r.is_queued && !r.last_failed_at,
+        ).length,
 );
 
 const formattedReferenceDate = computed(() =>
@@ -401,6 +410,14 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                         <Loader2 class="size-3 animate-spin" />
                         <span>{{ queuedCount }} na fila de envio</span>
                     </span>
+                    <span
+                        v-if="failedCount > 0"
+                        data-test="recipients-failed-badge"
+                        class="inline-flex items-center gap-1.5 rounded-full bg-destructive/15 px-2.5 py-0.5 font-medium text-destructive"
+                    >
+                        <AlertTriangle class="size-3" />
+                        <span>Falha em {{ failedCount }} envio(s)</span>
+                    </span>
                 </div>
 
                 <button
@@ -588,6 +605,44 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                                                 Processando disparo na fila
                                             </div>
                                         </template>
+                                        <template
+                                            v-else-if="rec.last_failed_at"
+                                        >
+                                            <div
+                                                data-test="recipient-failed-status"
+                                                class="inline-flex items-center gap-1.5 font-semibold text-destructive"
+                                            >
+                                                <AlertTriangle
+                                                    class="size-3.5"
+                                                />
+                                                <span>Falha no envio</span>
+                                            </div>
+                                            <div
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_failed_at,
+                                                    )
+                                                }}
+                                            </div>
+                                            <div
+                                                v-if="rec.last_sent_at"
+                                                class="mt-0.5 text-[11px] text-muted-foreground"
+                                            >
+                                                Último enviado:
+                                                {{
+                                                    formatDateTime(
+                                                        rec.last_sent_at,
+                                                    )
+                                                }}
+                                                · {{ rec.send_count }} envio{{
+                                                    rec.send_count > 1
+                                                        ? 's'
+                                                        : ''
+                                                }}
+                                            </div>
+                                        </template>
                                         <template v-else-if="rec.last_sent_at">
                                             <div
                                                 class="font-semibold text-emerald-700 dark:text-emerald-400"
@@ -610,24 +665,6 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                                                     rec.send_count > 1
                                                         ? 's'
                                                         : ''
-                                                }}
-                                            </div>
-                                        </template>
-                                        <template
-                                            v-else-if="rec.last_failed_at"
-                                        >
-                                            <div
-                                                class="font-semibold text-destructive"
-                                            >
-                                                Falha no envio
-                                            </div>
-                                            <div
-                                                class="mt-0.5 text-[11px] text-muted-foreground"
-                                            >
-                                                {{
-                                                    formatDateTime(
-                                                        rec.last_failed_at,
-                                                    )
                                                 }}
                                             </div>
                                         </template>

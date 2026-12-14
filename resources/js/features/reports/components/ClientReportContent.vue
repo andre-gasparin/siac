@@ -76,6 +76,7 @@ interface RecipientInfo {
     name: string;
     email: string;
     last_sent_at?: string | null;
+    last_failed_at?: string | null;
     last_accessed_at?: string | null;
     send_count?: number;
     is_admin?: boolean;
@@ -210,6 +211,13 @@ const queuedRecipientsCount = computed(
     () =>
         props.recipients.filter((r) => !r.revoked_at && Boolean(r.is_queued))
             .length,
+);
+
+const failedRecipientsCount = computed(
+    () =>
+        props.recipients.filter(
+            (r) => !r.revoked_at && !r.is_queued && Boolean(r.last_failed_at),
+        ).length,
 );
 
 function isTableOpen(system: SystemSection): boolean {
@@ -887,6 +895,16 @@ function updateComment(
                                 >
                                     <Loader2 class="size-3 animate-spin" />
                                     {{ queuedRecipientsCount }} na fila
+                                </span>
+                            </template>
+                            <template v-if="failedRecipientsCount > 0">
+                                ·
+                                <span
+                                    data-test="preview-failed-indicator"
+                                    class="inline-flex items-center gap-1 text-destructive"
+                                >
+                                    <AlertTriangle class="size-3" />
+                                    {{ failedRecipientsCount }} falha(s)
                                 </span>
                             </template>
                         </strong>

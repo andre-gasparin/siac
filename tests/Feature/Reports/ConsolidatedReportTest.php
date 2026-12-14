@@ -282,7 +282,7 @@ test('finalization snapshots active members into individual recipients and queue
     Queue::assertPushed(SendReportRecipientEmail::class, 2);
 });
 
-test('public token identifies comments and stops working after membership removal', function () {
+test('public token identifies comments and stops working after recipient revocation', function () {
     $report = createConsolidatedReport($this);
     $item = ReportItem::query()->create([
         'team_id' => $this->team->id,
@@ -324,7 +324,13 @@ test('public token identifies comments and stops working after membership remova
         ->and($comment->body)->toBe('<script>alert(1)</script> Minha observação');
 
     $this->team->members()->detach($this->member);
-    $this->get(route('reports.public.show', $token))->assertForbidden();
+    $this->actingAs($this->member)
+        ->get(route('reports.user.show', [$this->team, $report]))
+        ->assertForbidden();
+    $this->get(route('reports.public.show', $token))->assertOk();
+
+    $recipient->update(['revoked_at' => now()]);
+    $this->get(route('reports.public.show', $token))->assertNotFound();
 });
 
 test('administrator can preview client report and disabled systems are omitted', function () {
@@ -1367,6 +1373,84 @@ test('recipients expose is_queued while delivery job is pending and clear when f
             ->component('Reports/Show')
             ->where('recipients.0.is_queued', false)
             ->where('recipients.0.send_count', 1));
+});
+
+test('delivery failure clears queued state and exposes failure status even with many activities or on resend', function () {
+    $report = createConsolidatedReport($this);
+    $report->update(['status' => 'completed', 'finished_at' => now()]);
+
+    $recipient = ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'name' => 'Falha Destinatário',
+        'email' => 'falha@innova.com',
+        'access_token' => 'failure-state-token-123',
+        'token_hash' => hash('sha256', 'failure-state-token-123'),
+    ]);
+
+    Queue::fake();
+
+    $this->actingAs($this->admin)
+        ->post(route('reports.recipients.resend', [$this->team, $report, $recipient]))
+        ->assertRedirect();
+
+    $queuedActivity = ReportActivity::query()
+        ->where('report_id', $report->id)
+        ->where('action', 'delivery.queued')
+        ->latest('id')
+        ->firstOrFail();
+
+    for ($i = 0; $i < 105; $i++) {
+        ReportActivity::query()->create([
+            'team_id' => $this->team->id,
+            'report_id' => $report->id,
+            'action' => 'delivery.sent',
+            'metadata' => ['batch' => 'other-batch-'.$i],
+        ]);
+    }
+
+    (new SendReportRecipientEmail($recipient->id, (string) $queuedActivity->metadata['batch'], [], 'resend_individual'))
+        ->failed(new RuntimeException('SMTP connection refused'));
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.show', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Show')
+            ->where('recipients.0.is_queued', false)
+            ->where('recipients.0.send_count', 0)
+            ->where('recipients.0.last_failed_at', fn (?string $value): bool => $value !== null));
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.preview', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Preview')
+            ->where('recipients.0.is_queued', false)
+            ->where('recipients.0.last_failed_at', fn (?string $value): bool => $value !== null));
+
+    Notification::fake();
+
+    $this->actingAs($this->admin)
+        ->post(route('reports.recipients.resend', [$this->team, $report, $recipient]))
+        ->assertRedirect();
+
+    $retryQueued = ReportActivity::query()
+        ->where('report_id', $report->id)
+        ->where('action', 'delivery.queued')
+        ->latest('id')
+        ->firstOrFail();
+
+    (new SendReportRecipientEmail($recipient->id, (string) $retryQueued->metadata['batch'], [], 'resend_individual'))->handle();
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.show', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Reports/Show')
+            ->where('recipients.0.is_queued', false)
+            ->where('recipients.0.send_count', 1)
+            ->where('recipients.0.last_failed_at', null));
 });
 
 test('report delivery job and public access broadcast ReportDeliveryUpdatedEvent and private channel authorizes admins only', function () {

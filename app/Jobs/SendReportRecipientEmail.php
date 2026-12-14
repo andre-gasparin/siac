@@ -11,6 +11,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable as FoundationQueueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Throwable;
 
 class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
@@ -46,7 +47,7 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
     {
         $recipient = ReportRecipient::query()->with(['report.team', 'report.finisher:id,name', 'report.creator:id,name'])->findOrFail($this->recipientId);
 
-        if ($recipient->revoked_at || ($recipient->user_id && ! $recipient->report->team->members()->whereKey($recipient->user_id)->exists())) {
+        if ($recipient->revoked_at) {
             return;
         }
 
@@ -107,12 +108,16 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
 
         $recipient->update(['last_failed_at' => now()]);
 
+        $errorMessage = $exception !== null
+            ? Str::limit(mb_convert_encoding($exception->getMessage(), 'UTF-8', 'UTF-8'), 1000)
+            : null;
+
         $metadata = [
             'batch' => $this->batch,
             'email' => $recipient->email,
             'recipient_name' => $recipient->name,
             'delivery_type' => $this->deliveryType,
-            'error' => $exception?->getMessage(),
+            'error' => $errorMessage,
         ];
 
         if ($this->notificationSequence !== null) {
@@ -134,7 +139,7 @@ class SendReportRecipientEmail implements ShouldBeUnique, ShouldQueue
             recipientName: $recipient->name,
             recipientEmail: $recipient->email,
             deliveryType: $this->deliveryType,
-            error: $exception?->getMessage(),
+            error: $errorMessage,
         );
     }
 }

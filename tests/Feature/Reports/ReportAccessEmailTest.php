@@ -381,3 +381,59 @@ test('SendReportRecipientEmail sends real multipart email with embedded CID icon
         ->and($rawEmail)->toContain('text/plain')
         ->and($rawEmail)->toContain('text/html');
 });
+
+test('SendReportRecipientEmail delivers email for users without team membership and skips revoked recipients', function () {
+    $globalAdmin = User::factory()->create([
+        'name' => 'Francisco Passos',
+        'email' => 'francisco@consucal.com.br',
+        'is_admin' => true,
+    ]);
+
+    $report = Report::query()->create([
+        'team_id' => $this->team->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Relatório 02/12/2026',
+        'date_reference' => '2026-12-02',
+        'status' => 'completed',
+        'finished_at' => now(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->post(route('reports.recipients.store', [$this->team, $report]), [
+            'email' => $globalAdmin->email,
+            'name' => $globalAdmin->name,
+        ])
+        ->assertRedirect();
+
+    $activeRecipient = ReportRecipient::query()
+        ->where('report_id', $report->id)
+        ->where('email', $globalAdmin->email)
+        ->firstOrFail();
+
+    $revokedRecipient = ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'user_id' => $this->member->id,
+        'name' => 'Revogado',
+        'email' => 'revogado@klabin.com.br',
+        'access_token' => 'revoked-token-xyz',
+        'token_hash' => hash('sha256', 'revoked-token-xyz'),
+        'revoked_at' => now(),
+    ]);
+
+    config()->set('mail.default', 'array');
+
+    (new SendReportRecipientEmail($activeRecipient->id, 'batch-unlinked-user', [], 'initial'))->handle();
+    (new SendReportRecipientEmail($revokedRecipient->id, 'batch-unlinked-user', [], 'initial'))->handle();
+
+    $sentMessages = app('mailer')->getSymfonyTransport()->messages();
+
+    expect($sentMessages)->toHaveCount(1)
+        ->and($activeRecipient->refresh()->user_id)->toBe($globalAdmin->id)
+        ->and($activeRecipient->send_count)->toBe(1)
+        ->and($activeRecipient->last_sent_at)->not->toBeNull()
+        ->and($revokedRecipient->refresh()->send_count)->toBe(0);
+
+    $this->get(route('reports.public.show', $activeRecipient->access_token))
+        ->assertOk();
+});

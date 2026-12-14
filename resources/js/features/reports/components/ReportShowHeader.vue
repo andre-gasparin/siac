@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { usePage } from '@inertiajs/vue3';
-import { Check, Clock, Loader2, ShieldCheck, X } from '@lucide/vue';
+import {
+    AlertTriangle,
+    Check,
+    Clock,
+    Loader2,
+    ShieldCheck,
+    X,
+} from '@lucide/vue';
 import { computed } from 'vue';
 import {
     formatDateBr,
@@ -21,6 +28,7 @@ const props = withDefaults(
         intendedRecipientsCount?: number;
         activeRecipientsCount?: number;
         queuedRecipientsCount?: number;
+        failedRecipientsCount?: number;
         issuerName?: string | null;
         pendingDate: string;
         datePrompt: {
@@ -34,6 +42,7 @@ const props = withDefaults(
         intendedRecipientsCount: 0,
         activeRecipientsCount: undefined,
         queuedRecipientsCount: 0,
+        failedRecipientsCount: 0,
         issuerName: null,
     },
 );
@@ -283,6 +292,16 @@ const resolvedIssuerName = computed(
                         <Loader2 class="size-3 animate-spin" />
                         <span>
                             {{ queuedRecipientsCount }} envio(s) na fila...
+                        </span>
+                    </span>
+                    <span
+                        v-if="failedRecipientsCount > 0"
+                        data-test="header-failed-indicator"
+                        class="inline-flex items-center gap-1 text-[10.5px] font-semibold text-destructive"
+                    >
+                        <AlertTriangle class="size-3" />
+                        <span>
+                            Falha em {{ failedRecipientsCount }} envio(s)
                         </span>
                     </span>
                     <button
