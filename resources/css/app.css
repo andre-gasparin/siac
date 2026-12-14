@@ -441,7 +441,8 @@
     display: block;
     max-width: 100%;
     height: auto;
-    margin-block: 1.25rem;
+    margin-top: 1.25rem;
+    margin-bottom: 0.875rem;
     border-radius: var(--radius-md);
     object-fit: contain;
 }

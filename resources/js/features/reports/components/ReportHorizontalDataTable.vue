@@ -23,6 +23,12 @@ import type {
     ReportTableRow,
     RowObservation,
 } from '@/features/reports/types';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/shared/components/ui/tooltip';
 
 interface AverageInfo {
     numeric: number | null;
@@ -45,7 +51,7 @@ const props = withDefaults(
     {
         averages: undefined,
         visibleCategories: undefined,
-        showTags: true,
+        showTags: false,
         showMean: true,
         showCharts: true,
         showSystemColumn: false,
@@ -236,298 +242,376 @@ const totalColumnsCount = computed(
             :bordered="true"
         />
 
-        <div
-            data-test="report-horizontal-table-wrapper"
-            class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-2xs"
-        >
-            <table
-                class="w-full table-fixed border-separate border-spacing-0 tabular-nums"
-                :style="{
-                    fontSize: `${tableFontSize}px`,
-                    minWidth: `${tableMinWidth}px`,
-                }"
+        <TooltipProvider>
+            <div
+                data-test="report-horizontal-table-wrapper"
+                class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-2xs"
             >
-                <colgroup>
-                    <col :style="{ width: `${COLUMN_WIDTHS.parameter}px` }" />
-                    <col
-                        v-if="showSystemColumn"
-                        :style="{ width: `${COLUMN_WIDTHS.system}px` }"
-                    />
-                    <col :style="{ width: `${COLUMN_WIDTHS.type}px` }" />
-                    <col :style="{ width: `${COLUMN_WIDTHS.limits}px` }" />
-                    <col
-                        v-if="showCharts"
-                        :style="{ width: `${COLUMN_WIDTHS.chart}px` }"
-                    />
-                    <col v-for="row in rows" :key="`col-${row.timestamp}`" />
-                    <col
-                        v-if="showMean"
-                        :style="{ width: `${COLUMN_WIDTHS.mean}px` }"
-                    />
-                </colgroup>
-
-                <thead class="bg-muted/95">
-                    <tr class="text-[11px] font-semibold text-muted-foreground">
-                        <th
-                            class="sticky left-0 z-20 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
-                        >
-                            Parâmetro
-                        </th>
-
-                        <th
+                <table
+                    class="w-full table-fixed border-separate border-spacing-0 tabular-nums"
+                    :style="{
+                        fontSize: `${tableFontSize}px`,
+                        minWidth: `${tableMinWidth}px`,
+                    }"
+                >
+                    <colgroup>
+                        <col
+                            :style="{ width: `${COLUMN_WIDTHS.parameter}px` }"
+                        />
+                        <col
                             v-if="showSystemColumn"
-                            class="border-r border-b border-border bg-muted px-2.5 py-2 text-left whitespace-nowrap text-foreground"
-                        >
-                            Sistema
-                        </th>
-
-                        <th
-                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            Tipo
-                        </th>
-
-                        <th
-                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            Limite
-                        </th>
-
-                        <th
+                            :style="{ width: `${COLUMN_WIDTHS.system}px` }"
+                        />
+                        <col :style="{ width: `${COLUMN_WIDTHS.type}px` }" />
+                        <col :style="{ width: `${COLUMN_WIDTHS.limits}px` }" />
+                        <col
                             v-if="showCharts"
-                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            Gráficos
-                        </th>
-
-                        <th
+                            :style="{ width: `${COLUMN_WIDTHS.chart}px` }"
+                        />
+                        <col
                             v-for="row in rows"
-                            :key="row.timestamp"
-                            class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground last:border-r-0"
-                        >
-                            <span
-                                class="inline-flex items-center justify-center gap-1"
-                            >
-                                <span>{{ formatRowTime(row) }}</span>
-                                <button
-                                    v-if="row.has_comments"
-                                    type="button"
-                                    title="Consultar observações deste horário"
-                                    aria-label="Consultar observações deste horário"
-                                    class="inline-flex size-4 items-center justify-center rounded text-primary transition hover:bg-primary/15"
-                                    @click="openObservations(row)"
-                                >
-                                    <MessageSquareText class="size-3" />
-                                </button>
-                            </span>
-                        </th>
-
-                        <th
+                            :key="`col-${row.timestamp}`"
+                        />
+                        <col
                             v-if="showMean"
-                            class="border-b border-border px-2.5 py-2 text-center font-semibold whitespace-nowrap text-muted-foreground"
-                        >
-                            Média
-                        </th>
-                    </tr>
-                </thead>
+                            :style="{ width: `${COLUMN_WIDTHS.mean}px` }"
+                        />
+                    </colgroup>
 
-                <tbody>
-                    <tr
-                        v-for="(parameter, index) in visibleParameters"
-                        :key="parameter.id"
-                        class="transition hover:bg-[var(--report-hover)]"
-                        :class="
-                            isParameterGroupStart(index)
-                                ? '[&>td]:border-t-2 [&>td]:border-t-border'
-                                : ''
-                        "
-                    >
-                        <!-- Parâmetro + Unidade + TAG -->
-                        <td
-                            class="sticky left-0 z-10 overflow-hidden border-r border-b border-border/70 bg-card px-3 py-2 text-left"
+                    <thead class="bg-muted/95">
+                        <tr
+                            class="text-[11px] font-semibold text-muted-foreground"
                         >
-                            <div
-                                class="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap"
+                            <th
+                                class="sticky left-0 z-20 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
+                            >
+                                Parâmetro
+                            </th>
+
+                            <th
+                                v-if="showSystemColumn"
+                                class="border-r border-b border-border bg-muted px-2.5 py-2 text-left whitespace-nowrap text-foreground"
+                            >
+                                Sistema
+                            </th>
+
+                            <th
+                                class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                Tipo
+                            </th>
+
+                            <th
+                                class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                Limite
+                            </th>
+
+                            <th
+                                v-if="showCharts"
+                                class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                Gráficos
+                            </th>
+
+                            <th
+                                v-for="row in rows"
+                                :key="row.timestamp"
+                                class="border-r border-b border-border px-2 py-2 text-center whitespace-nowrap text-foreground last:border-r-0"
                             >
                                 <span
-                                    class="truncate font-semibold text-foreground"
-                                    :title="parameter.name"
+                                    class="inline-flex items-center justify-center gap-1"
                                 >
-                                    {{ parameter.name }}
+                                    <span>{{ formatRowTime(row) }}</span>
+                                    <button
+                                        v-if="row.has_comments"
+                                        type="button"
+                                        title="Consultar observações deste horário"
+                                        aria-label="Consultar observações deste horário"
+                                        class="inline-flex size-4 items-center justify-center rounded text-primary transition hover:bg-primary/15"
+                                        @click="openObservations(row)"
+                                    >
+                                        <MessageSquareText class="size-3" />
+                                    </button>
                                 </span>
-                                <span
-                                    v-if="parameter.unit"
-                                    class="shrink-0 text-[0.85em] font-medium text-muted-foreground"
-                                >
-                                    ({{ parameter.unit }})
-                                </span>
-                            </div>
+                            </th>
 
-                            <div
-                                v-if="showTags"
-                                class="mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] whitespace-nowrap text-muted-foreground"
+                            <th
+                                v-if="showMean"
+                                class="border-b border-border px-2.5 py-2 text-center font-semibold whitespace-nowrap text-muted-foreground"
                             >
-                                <span class="shrink-0 font-semibold">TAG:</span>
-                                <span class="truncate">
-                                    {{ parameter.tag || parameter.code || '–' }}
-                                </span>
-                                <button
-                                    v-if="parameter.tag || parameter.code"
-                                    type="button"
-                                    class="inline-flex size-4 shrink-0 items-center justify-center rounded text-primary transition hover:bg-primary/10"
-                                    :title="`Copiar TAG: ${parameter.tag || parameter.code}`"
-                                    @click="copyTag(parameter)"
+                                Média
+                            </th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        <tr
+                            v-for="(parameter, index) in visibleParameters"
+                            :key="parameter.id"
+                            class="transition hover:bg-[var(--report-hover)]"
+                            :class="
+                                isParameterGroupStart(index)
+                                    ? '[&>td]:border-t-2 [&>td]:border-t-border'
+                                    : ''
+                            "
+                        >
+                            <!-- Parâmetro + Unidade + TAG -->
+                            <td
+                                class="sticky left-0 z-10 overflow-hidden border-r border-b border-border/70 bg-card px-3 py-2 text-left"
+                            >
+                                <div
+                                    class="flex min-w-0 items-center gap-1.5 whitespace-nowrap"
                                 >
-                                    <Check
+                                    <span
+                                        class="truncate font-semibold text-foreground"
+                                        :title="parameter.name"
+                                    >
+                                        {{ parameter.name }}
+                                    </span>
+                                    <span
+                                        v-if="parameter.unit"
+                                        class="shrink-0 text-[0.85em] font-medium text-muted-foreground"
+                                    >
+                                        ({{ parameter.unit }})
+                                    </span>
+                                    <Tooltip
                                         v-if="
-                                            copiedTagKey ===
-                                            String(parameter.id)
+                                            !showTags &&
+                                            (parameter.tag || parameter.code)
                                         "
-                                        class="size-2.5 text-emerald-600"
-                                    />
-                                    <Tag v-else class="size-2.5" />
-                                </button>
-                            </div>
-                        </td>
+                                    >
+                                        <TooltipTrigger as-child>
+                                            <button
+                                                type="button"
+                                                data-test="parameter-tag-icon"
+                                                :aria-label="`TAG: ${parameter.tag || parameter.code}`"
+                                                class="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+                                                @click="copyTag(parameter)"
+                                            >
+                                                <Check
+                                                    v-if="
+                                                        copiedTagKey ===
+                                                        String(parameter.id)
+                                                    "
+                                                    class="size-3 text-emerald-600 dark:text-emerald-400"
+                                                />
+                                                <Tag v-else class="size-3" />
+                                            </button>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top">
+                                            <span
+                                                v-if="
+                                                    copiedTagKey ===
+                                                    String(parameter.id)
+                                                "
+                                            >
+                                                TAG copiada:
+                                                {{
+                                                    parameter.tag ||
+                                                    parameter.code
+                                                }}
+                                            </span>
+                                            <span v-else>
+                                                TAG:
+                                                {{
+                                                    parameter.tag ||
+                                                    parameter.code
+                                                }}
+                                            </span>
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </div>
 
-                        <!-- Sistema (somente no modo comparativo Por parâmetro) -->
-                        <td
-                            v-if="showSystemColumn"
-                            class="truncate border-r border-b border-border/70 px-2.5 py-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground"
-                            :title="parameter.system_name || undefined"
-                        >
-                            {{ parameter.system_name || '—' }}
-                        </td>
+                                <div
+                                    v-if="showTags"
+                                    data-test="parameter-tag-row"
+                                    class="mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] whitespace-nowrap text-muted-foreground"
+                                >
+                                    <span class="shrink-0 font-semibold"
+                                        >TAG:</span
+                                    >
+                                    <span class="truncate">
+                                        {{
+                                            parameter.tag ||
+                                            parameter.code ||
+                                            '–'
+                                        }}
+                                    </span>
+                                    <button
+                                        v-if="parameter.tag || parameter.code"
+                                        type="button"
+                                        class="inline-flex size-4 shrink-0 items-center justify-center rounded text-primary transition hover:bg-primary/10"
+                                        :title="`Copiar TAG: ${parameter.tag || parameter.code}`"
+                                        @click="copyTag(parameter)"
+                                    >
+                                        <Check
+                                            v-if="
+                                                copiedTagKey ===
+                                                String(parameter.id)
+                                            "
+                                            class="size-2.5 text-emerald-600"
+                                        />
+                                        <Tag v-else class="size-2.5" />
+                                    </button>
+                                </div>
+                            </td>
 
-                        <!-- Tipo -->
-                        <td
-                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            <span
-                                v-if="getCategoryMeta(parameter.category)"
-                                class="inline-flex min-w-9 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                            <!-- Sistema (somente no modo comparativo Por parâmetro) -->
+                            <td
+                                v-if="showSystemColumn"
+                                class="truncate border-r border-b border-border/70 px-2.5 py-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground"
+                                :title="parameter.system_name || undefined"
+                            >
+                                {{ parameter.system_name || '—' }}
+                            </td>
+
+                            <!-- Tipo -->
+                            <td
+                                class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                <span
+                                    v-if="getCategoryMeta(parameter.category)"
+                                    class="inline-flex min-w-9 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                                    :class="
+                                        getCategoryMeta(parameter.category)
+                                            ?.badgeClass
+                                    "
+                                >
+                                    {{
+                                        getCategoryMeta(parameter.category)
+                                            ?.code
+                                    }}
+                                </span>
+                                <span
+                                    v-else
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    —
+                                </span>
+                            </td>
+
+                            <!-- Limite -->
+                            <td
+                                class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                <span
+                                    v-if="hasLimits(parameter)"
+                                    class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[0.95em] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
+                                >
+                                    {{ formatLimitsLabel(parameter) }}
+                                </span>
+                                <span
+                                    v-else
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    —
+                                </span>
+                            </td>
+
+                            <!-- Gráficos -->
+                            <td
+                                v-if="showCharts"
+                                class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
+                            >
+                                <div
+                                    class="flex items-center justify-center gap-1"
+                                >
+                                    <button
+                                        type="button"
+                                        class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+                                        title="Gráfico de tendência"
+                                        @click="
+                                            emit('chart', parameter.id, 'line')
+                                        "
+                                    >
+                                        <LineChart class="size-3.5" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+                                        title="Gráfico em colunas"
+                                        @click="
+                                            emit('chart', parameter.id, 'bar')
+                                        "
+                                    >
+                                        <BarChart3 class="size-3.5" />
+                                    </button>
+                                </div>
+                            </td>
+
+                            <!-- Medições dos Horários -->
+                            <td
+                                v-for="row in rows"
+                                :key="`${parameter.id}-${row.timestamp}`"
+                                class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap last:border-r-0"
                                 :class="
-                                    getCategoryMeta(parameter.category)
-                                        ?.badgeClass
+                                    isValueOutsideLimits(
+                                        row.values[parameter.id],
+                                        parameter,
+                                    )
+                                        ? 'font-bold text-[#c52c32] dark:text-[#ff8588]'
+                                        : row.values[parameter.id] ===
+                                                undefined ||
+                                            row.values[parameter.id] === null
+                                          ? 'text-muted-foreground'
+                                          : 'text-foreground'
                                 "
                             >
-                                {{ getCategoryMeta(parameter.category)?.code }}
-                            </span>
-                            <span v-else class="text-xs text-muted-foreground">
-                                —
-                            </span>
-                        </td>
+                                {{
+                                    formatNumericValue(
+                                        row.values[parameter.id],
+                                        parameter.decimals,
+                                    )
+                                }}
+                            </td>
 
-                        <!-- Limite -->
-                        <td
-                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            <span
-                                v-if="hasLimits(parameter)"
-                                class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[0.95em] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
+                            <!-- Média -->
+                            <td
+                                v-if="showMean"
+                                class="border-b border-border/70 bg-transparent px-2.5 py-2 text-center font-normal whitespace-nowrap"
+                                :class="
+                                    isAverageOutsideLimits(parameter)
+                                        ? 'text-[#c52c32] dark:text-[#ff8588]'
+                                        : 'text-muted-foreground'
+                                "
                             >
-                                {{ formatLimitsLabel(parameter) }}
-                            </span>
-                            <span v-else class="text-xs text-muted-foreground">
-                                —
-                            </span>
-                        </td>
+                                {{ getAverageFormatted(parameter) }}
+                            </td>
+                        </tr>
 
-                        <!-- Gráficos -->
-                        <td
-                            v-if="showCharts"
-                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap"
-                        >
-                            <div class="flex items-center justify-center gap-1">
-                                <button
-                                    type="button"
-                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
-                                    title="Gráfico de tendência"
-                                    @click="emit('chart', parameter.id, 'line')"
-                                >
-                                    <LineChart class="size-3.5" />
-                                </button>
-                                <button
-                                    type="button"
-                                    class="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
-                                    title="Gráfico em colunas"
-                                    @click="emit('chart', parameter.id, 'bar')"
-                                >
-                                    <BarChart3 class="size-3.5" />
-                                </button>
-                            </div>
-                        </td>
+                        <tr v-if="parameters.length === 0">
+                            <td
+                                :colspan="totalColumnsCount"
+                                class="px-4 py-8 text-center text-xs text-muted-foreground"
+                            >
+                                Nenhum parâmetro monitorado configurado para
+                                este sistema.
+                            </td>
+                        </tr>
 
-                        <!-- Medições dos Horários -->
-                        <td
-                            v-for="row in rows"
-                            :key="`${parameter.id}-${row.timestamp}`"
-                            class="border-r border-b border-border/70 px-2 py-2 text-center whitespace-nowrap last:border-r-0"
-                            :class="
-                                isValueOutsideLimits(
-                                    row.values[parameter.id],
-                                    parameter,
-                                )
-                                    ? 'font-bold text-[#c52c32] dark:text-[#ff8588]'
-                                    : row.values[parameter.id] === undefined ||
-                                        row.values[parameter.id] === null
-                                      ? 'text-muted-foreground'
-                                      : 'text-foreground'
-                            "
-                        >
-                            {{
-                                formatNumericValue(
-                                    row.values[parameter.id],
-                                    parameter.decimals,
-                                )
-                            }}
-                        </td>
+                        <tr v-else-if="visibleParameters.length === 0">
+                            <td
+                                :colspan="totalColumnsCount"
+                                class="px-4 py-10 text-center text-xs text-muted-foreground"
+                            >
+                                Nenhum parâmetro exibido com os filtros atuais.
+                            </td>
+                        </tr>
 
-                        <!-- Média -->
-                        <td
-                            v-if="showMean"
-                            class="border-b border-border/70 bg-transparent px-2.5 py-2 text-center font-normal whitespace-nowrap"
-                            :class="
-                                isAverageOutsideLimits(parameter)
-                                    ? 'text-[#c52c32] dark:text-[#ff8588]'
-                                    : 'text-muted-foreground'
-                            "
-                        >
-                            {{ getAverageFormatted(parameter) }}
-                        </td>
-                    </tr>
-
-                    <tr v-if="parameters.length === 0">
-                        <td
-                            :colspan="totalColumnsCount"
-                            class="px-4 py-8 text-center text-xs text-muted-foreground"
-                        >
-                            Nenhum parâmetro monitorado configurado para este
-                            sistema.
-                        </td>
-                    </tr>
-
-                    <tr v-else-if="visibleParameters.length === 0">
-                        <td
-                            :colspan="totalColumnsCount"
-                            class="px-4 py-10 text-center text-xs text-muted-foreground"
-                        >
-                            Nenhum parâmetro exibido com os filtros atuais.
-                        </td>
-                    </tr>
-
-                    <tr v-else-if="rows.length === 0">
-                        <td
-                            :colspan="totalColumnsCount"
-                            class="px-4 py-8 text-center text-xs text-muted-foreground"
-                        >
-                            Nenhuma medição registrada para a data de referência
-                            deste relatório.
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
+                        <tr v-else-if="rows.length === 0">
+                            <td
+                                :colspan="totalColumnsCount"
+                                class="px-4 py-8 text-center text-xs text-muted-foreground"
+                            >
+                                Nenhuma medição registrada para a data de
+                                referência deste relatório.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </TooltipProvider>
 
         <ReportRowObservationsModal
             :open="obsModal.open"

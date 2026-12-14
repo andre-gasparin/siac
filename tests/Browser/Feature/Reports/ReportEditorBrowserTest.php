@@ -861,8 +861,10 @@ test('report preview and inline preview match editor image vertical spacing', fu
         .'<p>Teste paragrafo depois</p>';
 
     ReportItem::create([
+        'team_id' => $team->id,
         'report_id' => $report->id,
         'monitored_system_id' => $system->id,
+        'date_reference' => '2026-12-14',
         'show_data_results' => true,
         'hide_data' => false,
         'comment' => $html,
@@ -895,9 +897,9 @@ test('report preview and inline preview match editor image vertical spacing', fu
 
     $this->actingAs($admin);
 
-    $measureScript = <<<'JS'
-        (containerSelector) => {
-            const root = document.querySelector(containerSelector);
+    $measureScript = static fn (string $selector): string => <<<JS
+        () => {
+            const root = document.querySelector('{$selector}');
             if (!root) return null;
             const paragraphs = Array.from(root.querySelectorAll('p'));
             const before = paragraphs.find((p) => p.textContent?.includes('paragrafo antes da imagem'));
@@ -926,19 +928,19 @@ test('report preview and inline preview match editor image vertical spacing', fu
         ->assertPresent('[data-test="system-comment-preview"] .report-rich-text img:not(.siac-marcador)')
         ->assertNoJavaScriptErrors();
 
-    $inlineMetrics = $page->script("({$measureScript})('[data-test=\"system-comment-preview\"] .report-rich-text')");
+    $inlineMetrics = $page->script($measureScript('[data-test="system-comment-preview"] .report-rich-text'));
 
     $page->click('[data-test="edit-system-comment"]')
         ->assertPresent('[data-test="report-editor-content"] [data-report-image-node] img')
         ->assertNoJavaScriptErrors();
 
-    $editorMetrics = $page->script("({$measureScript})('[data-test=\"report-editor-content\"]')");
+    $editorMetrics = $page->script($measureScript('[data-test="report-editor-content"]'));
 
-    $previewPage = visit(route('reports.preview', [$team, $report]))
+    $page->navigate(route('reports.preview', [$team, $report]))
         ->assertPresent('.report-comment-content .report-rich-text img:not(.siac-marcador)')
         ->assertNoJavaScriptErrors();
 
-    $reportPreviewMetrics = $previewPage->script("({$measureScript})('.report-comment-content .report-rich-text')");
+    $reportPreviewMetrics = $page->script($measureScript('.report-comment-content .report-rich-text'));
 
     expect($editorMetrics)->not->toBeNull()
         ->and($inlineMetrics)->not->toBeNull()
@@ -946,18 +948,18 @@ test('report preview and inline preview match editor image vertical spacing', fu
         ->and($inlineMetrics['imgHeight'])->toBeGreaterThan(100)
         ->and($inlineMetrics['imgBorderRadius'])->toBeGreaterThan(0)
         ->and($inlineMetrics['gapTop'])->toBeGreaterThanOrEqual(16)
-        ->and($inlineMetrics['gapBottom'])->toBeGreaterThanOrEqual(16)
-        ->and(abs($inlineMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(4)
-        ->and(abs($inlineMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(4)
+        ->and($inlineMetrics['gapBottom'])->toBeGreaterThanOrEqual(12)
+        ->and(abs($inlineMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(2)
+        ->and(abs($inlineMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(2)
         ->and($inlineMetrics['markerDisplay'])->toBe('inline-block')
-        ->and($inlineMetrics['markerMarginTop'])->toBe(0.0)
-        ->and($inlineMetrics['markerMarginBottom'])->toBe(0.0)
+        ->and($inlineMetrics['markerMarginTop'])->toBe(0)
+        ->and($inlineMetrics['markerMarginBottom'])->toBe(0)
         ->and($reportPreviewMetrics['imgBorderRadius'])->toBeGreaterThan(0)
         ->and($reportPreviewMetrics['gapTop'])->toBeGreaterThanOrEqual(16)
-        ->and($reportPreviewMetrics['gapBottom'])->toBeGreaterThanOrEqual(16)
-        ->and(abs($reportPreviewMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(4)
-        ->and(abs($reportPreviewMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(4)
+        ->and($reportPreviewMetrics['gapBottom'])->toBeGreaterThanOrEqual(12)
+        ->and(abs($reportPreviewMetrics['gapTop'] - $editorMetrics['gapTop']))->toBeLessThanOrEqual(2)
+        ->and(abs($reportPreviewMetrics['gapBottom'] - $editorMetrics['gapBottom']))->toBeLessThanOrEqual(2)
         ->and($reportPreviewMetrics['markerDisplay'])->toBe('inline-block')
-        ->and($reportPreviewMetrics['markerMarginTop'])->toBe(0.0)
-        ->and($reportPreviewMetrics['markerMarginBottom'])->toBe(0.0);
+        ->and($reportPreviewMetrics['markerMarginTop'])->toBe(0)
+        ->and($reportPreviewMetrics['markerMarginBottom'])->toBe(0);
 });

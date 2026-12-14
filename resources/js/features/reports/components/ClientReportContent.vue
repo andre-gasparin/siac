@@ -140,7 +140,7 @@ const createDefaultPreferences = (): ViewPreferences => ({
         CALC: true,
         PORT: true,
     },
-    showTags: true,
+    showTags: false,
     showMean: true,
     showCharts: true,
 });

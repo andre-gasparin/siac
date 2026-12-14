@@ -76,6 +76,15 @@ const emit = defineEmits<{
     centralOpened: [];
 }>();
 
+interface DropdownMenuLayout {
+    maxHeight: number;
+    placement: 'bottom' | 'top';
+}
+
+const MENU_OFFSET = 8;
+const MENU_VIEWPORT_MARGIN = 16;
+const MENU_MIN_FLIP_THRESHOLD = 220;
+
 const viewMenuOpen = ref(false);
 const navigateMenuOpen = ref(false);
 const summaryOpen = ref(false);
@@ -85,6 +94,15 @@ const systemSearch = ref('');
 const viewMenuRef = ref<HTMLElement | null>(null);
 const navigateMenuRef = ref<HTMLElement | null>(null);
 const toolsContentRef = ref<HTMLElement | null>(null);
+
+const viewMenuLayout = ref<DropdownMenuLayout>({
+    maxHeight: 420,
+    placement: 'bottom',
+});
+const navigateMenuLayout = ref<DropdownMenuLayout>({
+    maxHeight: 360,
+    placement: 'bottom',
+});
 
 const overallConformity = computed(() =>
     formatPercentBr(
@@ -163,6 +181,20 @@ const orderedCentralComments = computed(() =>
     ),
 );
 
+const TABLE_COLUMN_OPTIONS: Array<{
+    key: 'showTags' | 'showMean' | 'showCharts';
+    label: string;
+    testId: string;
+}> = [
+    { key: 'showTags', label: 'Exibir TAGs', testId: 'toggle-show-tags' },
+    { key: 'showMean', label: 'Exibir Média', testId: 'toggle-show-mean' },
+    {
+        key: 'showCharts',
+        label: 'Exibir Gráficos',
+        testId: 'toggle-show-charts',
+    },
+];
+
 function updatePref<K extends keyof ViewPreferences>(
     key: K,
     value: ViewPreferences[K],
@@ -181,6 +213,74 @@ function toggleCategory(code: ParameterCategoryCode) {
             [code]: !props.preferences.categories[code],
         },
     });
+}
+
+function computeDropdownMenuLayout(
+    container: HTMLElement | null,
+): DropdownMenuLayout {
+    const viewportHeight = window.innerHeight;
+
+    if (!container) {
+        return {
+            maxHeight: Math.max(
+                120,
+                Math.floor(viewportHeight - MENU_VIEWPORT_MARGIN * 2),
+            ),
+            placement: 'bottom',
+        };
+    }
+
+    const rect = container.getBoundingClientRect();
+    const availableBelow = Math.floor(
+        viewportHeight - rect.bottom - MENU_OFFSET - MENU_VIEWPORT_MARGIN,
+    );
+    const availableAbove = Math.floor(
+        rect.top - MENU_OFFSET - MENU_VIEWPORT_MARGIN,
+    );
+
+    const openAbove =
+        availableBelow < MENU_MIN_FLIP_THRESHOLD &&
+        availableAbove > availableBelow;
+    const availableSpace = openAbove ? availableAbove : availableBelow;
+
+    return {
+        maxHeight: Math.max(80, availableSpace),
+        placement: openAbove ? 'top' : 'bottom',
+    };
+}
+
+function syncOpenMenuLayouts(): void {
+    if (viewMenuOpen.value) {
+        viewMenuLayout.value = computeDropdownMenuLayout(viewMenuRef.value);
+    }
+
+    if (navigateMenuOpen.value) {
+        navigateMenuLayout.value = computeDropdownMenuLayout(
+            navigateMenuRef.value,
+        );
+    }
+}
+
+function toggleViewMenu(): void {
+    const nextOpen = !viewMenuOpen.value;
+    viewMenuOpen.value = nextOpen;
+
+    if (nextOpen) {
+        navigateMenuOpen.value = false;
+        viewMenuLayout.value = computeDropdownMenuLayout(viewMenuRef.value);
+    }
+}
+
+function toggleNavigateMenu(): void {
+    const nextOpen = !navigateMenuOpen.value;
+    navigateMenuOpen.value = nextOpen;
+
+    if (nextOpen) {
+        viewMenuOpen.value = false;
+        navigateMenuLayout.value = computeDropdownMenuLayout(
+            navigateMenuRef.value,
+        );
+    }
 }
 
 function closeMenus() {
@@ -227,10 +327,14 @@ function handleClickOutside(event: MouseEvent) {
 
 onMounted(() => {
     document.addEventListener('click', handleClickOutside);
+    window.addEventListener('resize', syncOpenMenuLayouts);
+    window.addEventListener('scroll', syncOpenMenuLayouts, { passive: true });
 });
 
 onUnmounted(() => {
     document.removeEventListener('click', handleClickOutside);
+    window.removeEventListener('resize', syncOpenMenuLayouts);
+    window.removeEventListener('scroll', syncOpenMenuLayouts);
 });
 </script>
 
@@ -279,9 +383,10 @@ onUnmounted(() => {
                     <div ref="viewMenuRef" class="relative">
                         <button
                             type="button"
+                            data-test="view-options-trigger"
                             :aria-expanded="viewMenuOpen"
                             class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[11.5px] font-medium text-foreground transition hover:bg-muted"
-                            @click="viewMenuOpen = !viewMenuOpen"
+                            @click="toggleViewMenu"
                         >
                             <Table2 class="size-3.5 text-muted-foreground" />
                             <span>Opções de Visualização</span>
@@ -292,7 +397,16 @@ onUnmounted(() => {
 
                         <div
                             v-if="viewMenuOpen"
-                            class="absolute top-full left-0 z-50 mt-2 max-h-[75vh] w-[min(560px,calc(100vw-32px))] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl ring-1 ring-border/50"
+                            data-test="view-options-menu"
+                            class="absolute left-0 z-50 w-[min(560px,calc(100vw-32px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl ring-1 ring-border/50"
+                            :class="
+                                viewMenuLayout.placement === 'top'
+                                    ? 'bottom-full mb-2'
+                                    : 'top-full mt-2'
+                            "
+                            :style="{
+                                maxHeight: `${viewMenuLayout.maxHeight}px`,
+                            }"
                         >
                             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                 <!-- Coluna 1: Visualização das tabelas + Fontes -->
@@ -515,10 +629,17 @@ onUnmounted(() => {
                                     >
                                         Tipos de dados
                                     </div>
-                                    <label
+                                    <button
                                         v-for="code in PARAMETER_CATEGORY_CODES"
                                         :key="code"
-                                        class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted"
+                                        type="button"
+                                        role="switch"
+                                        :aria-checked="
+                                            preferences.categories[code]
+                                        "
+                                        :data-test="`toggle-category-${code}`"
+                                        class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                                        @click="toggleCategory(code)"
                                     >
                                         <span class="flex items-center gap-2">
                                             <span
@@ -536,16 +657,25 @@ onUnmounted(() => {
                                                     .label
                                             }}</span>
                                         </span>
-                                        <input
-                                            type="checkbox"
-                                            role="switch"
-                                            :checked="
+                                        <span
+                                            aria-hidden="true"
+                                            class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out"
+                                            :class="
                                                 preferences.categories[code]
+                                                    ? 'bg-primary'
+                                                    : 'bg-muted-foreground/30'
                                             "
-                                            class="size-4 cursor-pointer accent-primary"
-                                            @change="toggleCategory(code)"
-                                        />
-                                    </label>
+                                        >
+                                            <span
+                                                class="pointer-events-none inline-block size-3 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out"
+                                                :class="
+                                                    preferences.categories[code]
+                                                        ? 'translate-x-3 bg-primary-foreground'
+                                                        : 'translate-x-0 bg-white'
+                                                "
+                                            />
+                                        </span>
+                                    </button>
                                     <p
                                         class="px-2 pt-1 text-[11px] leading-snug text-muted-foreground"
                                     >
@@ -560,57 +690,41 @@ onUnmounted(() => {
                                     >
                                         Colunas da tabela
                                     </div>
-                                    <label
-                                        class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted"
+                                    <button
+                                        v-for="option in TABLE_COLUMN_OPTIONS"
+                                        :key="option.key"
+                                        type="button"
+                                        role="switch"
+                                        :aria-checked="preferences[option.key]"
+                                        :data-test="option.testId"
+                                        class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                                        @click="
+                                            updatePref(
+                                                option.key,
+                                                !preferences[option.key],
+                                            )
+                                        "
                                     >
-                                        <span>Exibir TAGs</span>
-                                        <input
-                                            type="checkbox"
-                                            role="switch"
-                                            :checked="preferences.showTags"
-                                            class="size-4 cursor-pointer accent-primary"
-                                            @change="
-                                                updatePref(
-                                                    'showTags',
-                                                    !preferences.showTags,
-                                                )
+                                        <span>{{ option.label }}</span>
+                                        <span
+                                            aria-hidden="true"
+                                            class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out"
+                                            :class="
+                                                preferences[option.key]
+                                                    ? 'bg-primary'
+                                                    : 'bg-muted-foreground/30'
                                             "
-                                        />
-                                    </label>
-                                    <label
-                                        class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted"
-                                    >
-                                        <span>Exibir Média</span>
-                                        <input
-                                            type="checkbox"
-                                            role="switch"
-                                            :checked="preferences.showMean"
-                                            class="size-4 cursor-pointer accent-primary"
-                                            @change="
-                                                updatePref(
-                                                    'showMean',
-                                                    !preferences.showMean,
-                                                )
-                                            "
-                                        />
-                                    </label>
-                                    <label
-                                        class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted"
-                                    >
-                                        <span>Exibir Gráficos</span>
-                                        <input
-                                            type="checkbox"
-                                            role="switch"
-                                            :checked="preferences.showCharts"
-                                            class="size-4 cursor-pointer accent-primary"
-                                            @change="
-                                                updatePref(
-                                                    'showCharts',
-                                                    !preferences.showCharts,
-                                                )
-                                            "
-                                        />
-                                    </label>
+                                        >
+                                            <span
+                                                class="pointer-events-none inline-block size-3 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out"
+                                                :class="
+                                                    preferences[option.key]
+                                                        ? 'translate-x-3 bg-primary-foreground'
+                                                        : 'translate-x-0 bg-white'
+                                                "
+                                            />
+                                        </span>
+                                    </button>
                                 </div>
                             </div>
 
@@ -618,6 +732,7 @@ onUnmounted(() => {
 
                             <button
                                 type="button"
+                                data-test="reset-view-preferences"
                                 class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted"
                                 @click="
                                     emit('resetPreferences');
@@ -634,9 +749,10 @@ onUnmounted(() => {
                     <div ref="navigateMenuRef" class="relative">
                         <button
                             type="button"
+                            data-test="navigate-systems-trigger"
                             :aria-expanded="navigateMenuOpen"
                             class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[11.5px] font-medium text-foreground transition hover:bg-muted"
-                            @click="navigateMenuOpen = !navigateMenuOpen"
+                            @click="toggleNavigateMenu"
                         >
                             <Search class="size-3.5 text-muted-foreground" />
                             <span>Ir para sistema</span>
@@ -647,10 +763,19 @@ onUnmounted(() => {
 
                         <div
                             v-if="navigateMenuOpen"
-                            class="absolute top-full left-0 z-50 mt-2 w-80 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl ring-1 ring-border/50"
+                            data-test="navigate-systems-menu"
+                            class="absolute left-0 z-50 flex w-80 max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl ring-1 ring-border/50"
+                            :class="
+                                navigateMenuLayout.placement === 'top'
+                                    ? 'bottom-full mb-2'
+                                    : 'top-full mt-2'
+                            "
+                            :style="{
+                                maxHeight: `${navigateMenuLayout.maxHeight}px`,
+                            }"
                         >
                             <div
-                                class="mb-2 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+                                class="mb-2 shrink-0 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
                             >
                                 Sistemas do relatório
                             </div>
@@ -659,9 +784,11 @@ onUnmounted(() => {
                                 type="search"
                                 placeholder="Digite o nome do sistema…"
                                 aria-label="Buscar sistema"
-                                class="mb-2 h-8 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
+                                class="mb-2 h-8 w-full shrink-0 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-hidden"
                             />
-                            <div class="max-h-64 space-y-1 overflow-y-auto">
+                            <div
+                                class="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain"
+                            >
                                 <button
                                     v-for="row in filteredNavSystems"
                                     :key="row.id"
