@@ -300,3 +300,47 @@ test('queue dispatch failure releases the unit for another recalculation', funct
         ['start_date' => '2026-10-20', 'end_date' => '2026-10-20'])->assertSessionHasErrors('calculation');
     expect(CalculationRun::sole()->status)->toBe('failed');
 });
+
+test('previews calculation results for all types and multipliers', function (array $payload, ?float $expected) {
+    $response = $this->actingAs($this->user)
+        ->postJson(route('calculations.preview', $this->team), $payload)
+        ->assertOk();
+
+    if ($expected === null) {
+        expect($response->json('result'))->toBeNull();
+    } else {
+        expect($response->json('result'))->toEqualWithDelta($expected, 0.00000001);
+    }
+})->with([
+    'ph' => [['type' => 'ph', 'primary' => 276, 'secondary' => 9], 11.0],
+    'ph decimal' => [['type' => 'ph', 'primary' => 550, 'secondary' => 12], log10((550 - (1 / 3) * 12) / 273) + 11],
+    'ph invalid' => [['type' => 'ph', 'primary' => 3, 'secondary' => 9], null],
+    'cycle' => [['type' => 'cycle', 'primary' => 12, 'secondary' => 3], 4.0],
+    'cycle division by zero' => [['type' => 'cycle', 'primary' => 12, 'secondary' => 0], null],
+    'efficiency' => [['type' => 'efficiency', 'primary' => 100, 'secondary' => 20], 80.0],
+    'net_loss' => [['type' => 'net_loss', 'primary' => 12, 'secondary' => 4], 4.0],
+    'percentage' => [['type' => 'percentage', 'primary' => 80, 'secondary' => 20], 25.0],
+    'ratio' => [['type' => 'ratio', 'primary' => 80, 'secondary' => 20], 0.25],
+    'with multipliers' => [[
+        'type' => 'cycle',
+        'primary' => 12,
+        'secondary' => 3,
+        'primary_multiplier' => 10,
+        'secondary_multiplier' => 2,
+        'result_multiplier' => 100,
+    ], 2000.0],
+]);
+
+test('restricts calculation preview to administrators and validates inputs', function () {
+    $member = User::factory()->create(['is_admin' => false, 'current_team_id' => $this->team->id]);
+    $this->team->members()->attach($member, ['role' => 'admin']);
+
+    $this->actingAs($member)
+        ->postJson(route('calculations.preview', $this->team), ['type' => 'ph', 'primary' => 276, 'secondary' => 9])
+        ->assertForbidden();
+
+    $this->actingAs($this->user)
+        ->postJson(route('calculations.preview', $this->team), ['type' => 'invalid', 'primary' => 'abc', 'secondary' => 9])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['type', 'primary']);
+});

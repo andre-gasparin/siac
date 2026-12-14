@@ -2,6 +2,7 @@
 
 namespace App\Features\Calculations\Http\Controllers;
 
+use App\Features\Calculations\Http\Requests\CalculationPreviewRequest;
 use App\Features\Calculations\Http\Requests\CalculationRuleRequest;
 use App\Features\Calculations\Http\Requests\RecalculateRequest;
 use App\Features\Calculations\Services\CalculationRuleService;
@@ -12,6 +13,7 @@ use App\Models\CalculationRule;
 use App\Models\CalculationRun;
 use App\Models\MonitoredSystem;
 use App\Models\Team;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +35,25 @@ class CalculationController extends Controller
             'rules' => CalculationRule::query()->where('team_id', $current_team->id)->orderBy('name')->get(),
             'runs' => CalculationRun::query()->where('team_id', $current_team->id)->latest()->limit(20)->get(),
             'types' => ParameterCalculationService::TYPES,
+        ]);
+    }
+
+    public function preview(CalculationPreviewRequest $request, Team $current_team): JsonResponse
+    {
+        $validated = $request->validated();
+        $rule = new CalculationRule([
+            'type' => $validated['type'],
+            'primary_multiplier' => isset($validated['primary_multiplier']) ? (float) $validated['primary_multiplier'] : null,
+            'secondary_multiplier' => isset($validated['secondary_multiplier']) ? (float) $validated['secondary_multiplier'] : null,
+            'result_multiplier' => isset($validated['result_multiplier']) ? (float) $validated['result_multiplier'] : null,
+        ]);
+
+        return response()->json([
+            'result' => $this->calculator->calculate(
+                $rule,
+                (float) $validated['primary'],
+                (float) $validated['secondary'],
+            ),
         ]);
     }
 

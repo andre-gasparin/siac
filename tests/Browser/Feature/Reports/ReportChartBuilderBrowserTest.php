@@ -182,3 +182,66 @@ test('report chart builder follows V29 three-column workflow with series selecti
         ->assertSee('Gráfico V29 Salvo')
         ->assertNoJavaScriptErrors();
 });
+
+test('chart builder axis inputs preserve small comma-decimal values like 0,00001 while typing', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Silício',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $parameter = Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Sílica',
+        'unit' => 'µg/l SiO2',
+        'category' => ParameterCategory::Online,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    ParameterValue::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'parameter_id' => $parameter->id,
+        'measured_at' => '2026-08-04 08:00:00',
+        'measured_date' => '2026-08-04',
+        'value' => 0.00005,
+        'source_type' => 'manual',
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório Sílica',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $this->actingAs($admin);
+
+    visit(route('reports.show', [$team, $report]))
+        ->assertSee('Sistema Silício')
+        ->click('Sistema Silício')
+        ->click('Novo gráfico')
+        ->assertPresent('[data-test="chart-builder"]')
+        ->click('[data-test="catalog-system-group"]:first-of-type [data-test="add-parameter-btn"]')
+        ->click('[data-test="inspector-tab-axis"]')
+        ->assertPresent('[data-test="axis-left-min"]')
+        ->typeSlowly('[data-test="axis-left-min"]', '0,00001', 20)
+        ->assertValue('[data-test="axis-left-min"]', '0,00001')
+        ->typeSlowly('[data-test="axis-left-max"]', '0,0001', 20)
+        ->assertValue('[data-test="axis-left-max"]', '0,0001')
+        ->assertValue('[data-test="axis-left-min"]', '0,00001')
+        ->assertPresent('[data-test="reset-axis-left"]')
+        ->click('[data-test="reset-axis-left"]')
+        ->assertValue('[data-test="axis-left-min"]', '')
+        ->assertValue('[data-test="axis-left-max"]', '')
+        ->assertNoJavaScriptErrors();
+});

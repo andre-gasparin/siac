@@ -41,14 +41,94 @@ export interface EditableAxesState {
     right2: ReportChartAxisConfig;
 }
 
+export type ParsedAxisBound =
+    | { status: 'empty'; value: null }
+    | { status: 'incomplete'; value: null }
+    | { status: 'valid'; value: number }
+    | { status: 'invalid'; value: null };
+
 export function normalizeNullableNumber(value: unknown): number | null {
     if (value === null || value === undefined || value === '') {
         return null;
     }
 
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+
+        if (trimmed === '') {
+            return null;
+        }
+
+        const numeric = Number(trimmed.replace(',', '.'));
+
+        return Number.isFinite(numeric)
+            ? Object.is(numeric, -0)
+                ? 0
+                : numeric
+            : null;
+    }
+
     const numeric = typeof value === 'number' ? value : Number(value);
 
-    return Number.isFinite(numeric) ? numeric : null;
+    return Number.isFinite(numeric)
+        ? Object.is(numeric, -0)
+            ? 0
+            : numeric
+        : null;
+}
+
+export function parseAxisBoundInput(
+    rawValue: string,
+    options: { finalize?: boolean } = {},
+): ParsedAxisBound {
+    const trimmed = rawValue.trim();
+
+    if (trimmed === '') {
+        return { status: 'empty', value: null };
+    }
+
+    if (options.finalize && /^[+-]?\d+[.,]$/.test(trimmed)) {
+        const numeric = Number(trimmed.slice(0, -1));
+
+        if (Number.isFinite(numeric)) {
+            return {
+                status: 'valid',
+                value: Object.is(numeric, -0) ? 0 : numeric,
+            };
+        }
+    }
+
+    if (/^[+-]?$/.test(trimmed) || /^[+-]?\d*[.,]$/.test(trimmed)) {
+        return { status: 'incomplete', value: null };
+    }
+
+    if (!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(trimmed)) {
+        return { status: 'invalid', value: null };
+    }
+
+    const numeric = Number(trimmed.replace(',', '.'));
+
+    if (!Number.isFinite(numeric)) {
+        return { status: 'invalid', value: null };
+    }
+
+    return {
+        status: 'valid',
+        value: Object.is(numeric, -0) ? 0 : numeric,
+    };
+}
+
+export function formatAxisBoundInput(value: number | null | undefined): string {
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+        return '';
+    }
+
+    const normalized = Object.is(value, -0) ? 0 : value;
+
+    return normalized.toLocaleString('pt-BR', {
+        useGrouping: false,
+        maximumFractionDigits: 10,
+    });
 }
 
 export function normalizeAxisPosition(

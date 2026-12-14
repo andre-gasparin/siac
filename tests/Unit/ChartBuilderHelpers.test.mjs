@@ -23,7 +23,12 @@ function loadTsModule(relativePath) {
     return module.exports;
 }
 
-const { buildAutoTitle } = loadTsModule(
+const {
+    buildAutoTitle,
+    formatAxisBoundInput,
+    normalizeNullableNumber,
+    parseAxisBoundInput,
+} = loadTsModule(
     'resources/js/features/reports/components/chart-builder/chartBuilderHelpers.ts',
 );
 
@@ -183,4 +188,94 @@ test('buildAutoTitle keeps existing formatting rules for single system and diffe
         distinctSystemsDifferentCategories,
         'Sistema 1 — pH (ON) | Sistema 2 — pH (LAB)',
     );
+});
+
+test('parseAxisBoundInput preserves intermediate decimal typing states and parses comma or dot decimals', () => {
+    assert.deepEqual(parseAxisBoundInput(''), { status: 'empty', value: null });
+    assert.deepEqual(parseAxisBoundInput('   '), {
+        status: 'empty',
+        value: null,
+    });
+
+    assert.deepEqual(parseAxisBoundInput('-'), {
+        status: 'incomplete',
+        value: null,
+    });
+    assert.deepEqual(parseAxisBoundInput('0,'), {
+        status: 'incomplete',
+        value: null,
+    });
+    assert.deepEqual(parseAxisBoundInput('0.'), {
+        status: 'incomplete',
+        value: null,
+    });
+    assert.deepEqual(parseAxisBoundInput('-0,'), {
+        status: 'incomplete',
+        value: null,
+    });
+
+    assert.deepEqual(parseAxisBoundInput('0'), { status: 'valid', value: 0 });
+    assert.deepEqual(parseAxisBoundInput('0,0'), { status: 'valid', value: 0 });
+    assert.deepEqual(parseAxisBoundInput('0,0000'), {
+        status: 'valid',
+        value: 0,
+    });
+    assert.deepEqual(parseAxisBoundInput('0,00001'), {
+        status: 'valid',
+        value: 0.00001,
+    });
+    assert.deepEqual(parseAxisBoundInput('0.00001'), {
+        status: 'valid',
+        value: 0.00001,
+    });
+    assert.deepEqual(parseAxisBoundInput('-0,0005'), {
+        status: 'valid',
+        value: -0.0005,
+    });
+    assert.deepEqual(parseAxisBoundInput('1,123'), {
+        status: 'valid',
+        value: 1.123,
+    });
+
+    assert.deepEqual(parseAxisBoundInput('0,', { finalize: true }), {
+        status: 'valid',
+        value: 0,
+    });
+    assert.deepEqual(parseAxisBoundInput('1,', { finalize: true }), {
+        status: 'valid',
+        value: 1,
+    });
+    assert.deepEqual(parseAxisBoundInput('-', { finalize: true }), {
+        status: 'incomplete',
+        value: null,
+    });
+
+    assert.deepEqual(parseAxisBoundInput('1,2,3'), {
+        status: 'invalid',
+        value: null,
+    });
+    assert.deepEqual(parseAxisBoundInput('abc'), {
+        status: 'invalid',
+        value: null,
+    });
+});
+
+test('formatAxisBoundInput formats small decimals in pt-BR without scientific notation or grouping', () => {
+    assert.equal(formatAxisBoundInput(null), '');
+    assert.equal(formatAxisBoundInput(undefined), '');
+    assert.equal(formatAxisBoundInput(0), '0');
+    assert.equal(formatAxisBoundInput(0.00001), '0,00001');
+    assert.equal(formatAxisBoundInput(0.0000001), '0,0000001');
+    assert.equal(formatAxisBoundInput(-0.0005), '-0,0005');
+    assert.equal(formatAxisBoundInput(1.123), '1,123');
+    assert.equal(formatAxisBoundInput(12500.5), '12500,5');
+});
+
+test('normalizeNullableNumber handles comma and dot decimal strings cleanly', () => {
+    assert.equal(normalizeNullableNumber(''), null);
+    assert.equal(normalizeNullableNumber(null), null);
+    assert.equal(normalizeNullableNumber('0,00001'), 0.00001);
+    assert.equal(normalizeNullableNumber('0.00001'), 0.00001);
+    assert.equal(normalizeNullableNumber('-0'), 0);
+    assert.equal(normalizeNullableNumber('abc'), null);
 });

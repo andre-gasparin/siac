@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, ChevronDown, ChevronUp, Info, RotateCcw } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
     ChartAxisPosition,
     ChartDensity,
@@ -9,8 +9,10 @@ import type {
 } from '@/shared/components/charts/EChartRenderer.vue';
 import {
     CHART_PALETTE,
+    formatAxisBoundInput,
     formatNumeric,
     normalizeAxisPosition,
+    parseAxisBoundInput,
 } from './chartBuilderHelpers';
 import type { EditableAxesState, EditableSeries } from './chartBuilderHelpers';
 
@@ -136,6 +138,129 @@ function isAxisChanged(axis: ChartAxisPosition): boolean {
     const cfg = props.axes[axis];
 
     return cfg.min !== null || cfg.max !== null;
+}
+
+type AxisBoundField = 'min' | 'max';
+
+const axisDrafts = ref<
+    Record<ChartAxisPosition, Record<AxisBoundField, string>>
+>({
+    left: { min: '', max: '' },
+    right: { min: '', max: '' },
+    right2: { min: '', max: '' },
+});
+const focusedAxisField = ref<string | null>(null);
+
+function axisFieldKey(axis: ChartAxisPosition, field: AxisBoundField): string {
+    return `${axis}:${field}`;
+}
+
+function syncAxisDrafts(nextAxes: EditableAxesState): void {
+    const positions: ChartAxisPosition[] = ['left', 'right', 'right2'];
+    const fields: AxisBoundField[] = ['min', 'max'];
+
+    for (const axis of positions) {
+        for (const field of fields) {
+            const incoming = nextAxes[axis]?.[field] ?? null;
+            const key = axisFieldKey(axis, field);
+            const currentDraft = axisDrafts.value[axis][field];
+
+            if (focusedAxisField.value === key) {
+                const parsed = parseAxisBoundInput(currentDraft);
+
+                if (
+                    parsed.status === 'incomplete' ||
+                    parsed.status === 'invalid' ||
+                    (parsed.status === 'valid' && parsed.value === incoming) ||
+                    (parsed.status === 'empty' && incoming === null)
+                ) {
+                    continue;
+                }
+            }
+
+            axisDrafts.value[axis][field] = formatAxisBoundInput(incoming);
+        }
+    }
+}
+
+watch(
+    () => props.axes,
+    (nextAxes) => {
+        syncAxisDrafts(nextAxes);
+    },
+    { deep: true, immediate: true },
+);
+
+function handleAxisBoundFocus(
+    axis: ChartAxisPosition,
+    field: AxisBoundField,
+): void {
+    focusedAxisField.value = axisFieldKey(axis, field);
+}
+
+function handleAxisBoundInput(
+    axis: ChartAxisPosition,
+    field: AxisBoundField,
+    rawValue: string,
+): void {
+    axisDrafts.value[axis][field] = rawValue;
+
+    const parsed = parseAxisBoundInput(rawValue);
+
+    if (parsed.status === 'empty') {
+        emit('update-axis-bound', axis, field, '');
+
+        return;
+    }
+
+    if (parsed.status === 'valid') {
+        emit('update-axis-bound', axis, field, String(parsed.value));
+    }
+}
+
+function handleAxisBoundBlur(
+    axis: ChartAxisPosition,
+    field: AxisBoundField,
+): void {
+    const key = axisFieldKey(axis, field);
+
+    if (focusedAxisField.value === key) {
+        focusedAxisField.value = null;
+    }
+
+    const parsed = parseAxisBoundInput(axisDrafts.value[axis][field], {
+        finalize: true,
+    });
+
+    if (parsed.status === 'empty') {
+        axisDrafts.value[axis][field] = '';
+
+        if (props.axes[axis][field] !== null) {
+            emit('update-axis-bound', axis, field, '');
+        }
+
+        return;
+    }
+
+    if (parsed.status === 'valid') {
+        axisDrafts.value[axis][field] = formatAxisBoundInput(parsed.value);
+
+        if (props.axes[axis][field] !== parsed.value) {
+            emit('update-axis-bound', axis, field, String(parsed.value));
+        }
+
+        return;
+    }
+
+    axisDrafts.value[axis][field] = formatAxisBoundInput(
+        props.axes[axis][field],
+    );
+}
+
+function handleResetAxisClick(axis: ChartAxisPosition): void {
+    focusedAxisField.value = null;
+    axisDrafts.value[axis] = { min: '', max: '' };
+    emit('reset-axis', axis);
 }
 </script>
 
@@ -734,7 +859,7 @@ function isAxisChanged(axis: ChartAxisPosition): boolean {
                                 type="button"
                                 :data-test="`reset-axis-${ax.key}`"
                                 class="inline-flex items-center gap-0.5 rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300"
-                                @click="emit('reset-axis', ax.key)"
+                                @click="handleResetAxisClick(ax.key)"
                             >
                                 <RotateCcw class="size-2.5" /> Auto
                             </button>
@@ -750,21 +875,23 @@ function isAxisChanged(axis: ChartAxisPosition): boolean {
                         >
                             Mínimo
                             <input
-                                :value="axes[ax.key].min ?? ''"
-                                type="number"
-                                step="any"
+                                :value="axisDrafts[ax.key].min"
+                                type="text"
+                                inputmode="decimal"
+                                autocomplete="off"
                                 placeholder="Automático"
                                 :data-test="`axis-${ax.key}-min`"
                                 class="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground"
+                                @focus="handleAxisBoundFocus(ax.key, 'min')"
                                 @input="
-                                    emit(
-                                        'update-axis-bound',
+                                    handleAxisBoundInput(
                                         ax.key,
                                         'min',
                                         ($event.target as HTMLInputElement)
                                             .value,
                                     )
                                 "
+                                @blur="handleAxisBoundBlur(ax.key, 'min')"
                             />
                         </label>
                         <label
@@ -772,21 +899,23 @@ function isAxisChanged(axis: ChartAxisPosition): boolean {
                         >
                             Máximo
                             <input
-                                :value="axes[ax.key].max ?? ''"
-                                type="number"
-                                step="any"
+                                :value="axisDrafts[ax.key].max"
+                                type="text"
+                                inputmode="decimal"
+                                autocomplete="off"
                                 placeholder="Automático"
                                 :data-test="`axis-${ax.key}-max`"
                                 class="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground"
+                                @focus="handleAxisBoundFocus(ax.key, 'max')"
                                 @input="
-                                    emit(
-                                        'update-axis-bound',
+                                    handleAxisBoundInput(
                                         ax.key,
                                         'max',
                                         ($event.target as HTMLInputElement)
                                             .value,
                                     )
                                 "
+                                @blur="handleAxisBoundBlur(ax.key, 'max')"
                             />
                         </label>
                     </div>

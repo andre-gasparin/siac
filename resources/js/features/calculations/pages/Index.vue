@@ -127,7 +127,7 @@ function formatFormulaWithoutNames(
             formula = `${p} ÷ (${s} − 1)`;
             break;
         case 'ph':
-            formula = `log10((${p} − (${s} ÷ 3)) ÷ 273) + 11`;
+            formula = `log((${p} − 1/3 × (${s})) ÷ 273) + 11`;
             break;
         default:
             formula = (props.types[type]?.formula || `${p} / ${s}`)
@@ -441,7 +441,9 @@ function remove() {
                             class="rounded-md border border-border/60 bg-muted/30 p-3"
                         >
                             <CalculationFormulaPreview
+                                :key="editing?.id ?? 'new'"
                                 :type="form.type"
+                                :team-slug="team"
                                 :destination-id="form.destination_parameter_id"
                                 :primary-id="form.primary_parameter_id"
                                 :secondary-id="form.secondary_parameter_id"

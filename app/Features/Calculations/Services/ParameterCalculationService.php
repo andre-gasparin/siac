@@ -18,7 +18,7 @@ class ParameterCalculationService
         'cycle' => ['label' => 'Ciclo', 'formula' => 'P / S'],
         'efficiency' => ['label' => 'Eficiência', 'formula' => '(1 − S / P) × 100'],
         'net_loss' => ['label' => 'Perda líquida', 'formula' => 'P / (S − 1)'],
-        'ph' => ['label' => 'pH calculado', 'formula' => 'log10((P − S / 3) / 273) + 11'],
+        'ph' => ['label' => 'pH calculado', 'formula' => 'log((P − 1/3 × S) / 273) + 11'],
         'percentage' => ['label' => 'Relação percentual', 'formula' => '(S / P) × 100'],
         'ratio' => ['label' => 'Relação', 'formula' => 'S / P'],
     ];
@@ -42,7 +42,7 @@ class ParameterCalculationService
             'cycle' => $s == 0 ? null : $p / $s,
             'efficiency' => $p == 0 ? null : (1 - $s / $p) * 100,
             'net_loss' => $s == 1 ? null : $p / ($s - 1),
-            'ph' => ($p - $s / 3) / 273 > 0 ? log10(($p - $s / 3) / 273) + 11 : null,
+            'ph' => ($p - (1 / 3) * $s) / 273 > 0 ? log10(($p - (1 / 3) * $s) / 273) + 11 : null,
             'percentage' => $p == 0 ? null : ($s / $p) * 100,
             'ratio' => $p == 0 ? null : $s / $p,
             default => null,

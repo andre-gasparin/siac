@@ -8,6 +8,7 @@ Route::prefix('{current_team}/calculos')->name('calculations.')
     ->middleware(['web', 'auth', 'verified', EnsureTeamMembership::class])
     ->group(function (): void {
         Route::get('/', [CalculationController::class, 'index'])->name('index');
+        Route::post('/preview', [CalculationController::class, 'preview'])->name('preview');
         Route::post('/', [CalculationController::class, 'store'])->name('store');
         Route::put('/{calculation}', [CalculationController::class, 'update'])->name('update');
         Route::delete('/{calculation}', [CalculationController::class, 'destroy'])->name('destroy');

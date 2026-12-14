@@ -707,11 +707,17 @@ function handleUpdateAxisBound(
     field: 'min' | 'max',
     rawValue: string,
 ) {
+    const nextValue = normalizeNullableNumber(rawValue);
+
+    if (axes.value[axis][field] === nextValue) {
+        return;
+    }
+
     axes.value = {
         ...axes.value,
         [axis]: {
             ...axes.value[axis],
-            [field]: normalizeNullableNumber(rawValue),
+            [field]: nextValue,
         },
     };
 }

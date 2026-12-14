@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import * as echarts from 'echarts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computeAxisBounds, resolveAxisLabelDecimals } from './chartAxisBounds';
 import { buildLimitVisualMapPieces } from './chartVisualMap';
 
 export type ChartAxisPosition = 'left' | 'right' | 'right2';
@@ -191,78 +192,6 @@ function shouldShowLimits(s: ChartSeries): boolean {
     );
 }
 
-function computeAxisBounds(
-    axisSeries: ChartSeries[],
-    axisConfig?: ChartAxisConfig | null,
-): {
-    min: number;
-    max: number;
-} {
-    const explicitMin = toFiniteNumber(axisConfig?.min);
-    const explicitMax = toFiniteNumber(axisConfig?.max);
-    const hasInvalidRange =
-        explicitMin !== null &&
-        explicitMax !== null &&
-        explicitMin >= explicitMax;
-
-    const allValues = axisSeries.flatMap((s) =>
-        s.data.map((d) => d.value).filter((v) => Number.isFinite(v)),
-    );
-    const visibleLimits = axisSeries.flatMap((s) => {
-        if (!shouldShowLimits(s)) {
-            return [];
-        }
-
-        const limits = effectiveLimitBounds(s);
-
-        return [limits.min, limits.max].filter((v): v is number => v !== null);
-    });
-
-    const hasBar = axisSeries.some((s) => s.chart_type === 'bar');
-    const candidates = [...allValues, ...visibleLimits];
-
-    if (hasBar) {
-        candidates.push(0);
-    }
-
-    let lo = candidates.length > 0 ? Math.min(...candidates) : 0;
-    let hi = candidates.length > 0 ? Math.max(...candidates) : 1;
-
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-        lo = 0;
-        hi = 1;
-    }
-
-    const span = Math.max(hi - lo, Math.abs(hi) * 0.1, 0.1);
-
-    if (!hasBar) {
-        lo -= span * 0.13;
-    }
-
-    hi += span * 0.13;
-
-    if (!hasInvalidRange) {
-        if (explicitMin !== null) {
-            lo = explicitMin;
-        }
-
-        if (explicitMax !== null) {
-            hi = explicitMax;
-        }
-    }
-
-    if (hi <= lo) {
-        hi = lo + 1;
-    }
-
-    const precision = hi - lo < 1 ? 4 : 2;
-
-    return {
-        min: Number(lo.toFixed(precision)),
-        max: Number(hi.toFixed(precision)),
-    };
-}
-
 function renderChart() {
     if (!chartElement.value) {
         return;
@@ -362,7 +291,7 @@ function renderChart() {
                 formatter: (value: number) =>
                     formatNumericValue(
                         value,
-                        bounds.max > 50 ? 0 : bounds.max < 1 ? 3 : 2,
+                        resolveAxisLabelDecimals(bounds, ySplitNumber),
                     ),
             },
             splitLine: {
