@@ -2,15 +2,10 @@
 import {
     ArrowUpRight,
     ChevronDown,
-    ChevronsDown,
-    ChevronsUp,
     ListChecks,
     MessageSquare,
-    PanelTopClose,
-    RotateCcw,
     Search,
     SlidersHorizontal,
-    Table2,
     User,
 } from '@lucide/vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -20,19 +15,7 @@ import type { SummarySystemRow } from '@/features/reports/components/ClientRepor
 import {
     formatDateTimeBr,
     formatPercentBr,
-    PARAMETER_CATEGORY_CODES,
-    PARAMETER_CATEGORY_META,
 } from '@/features/reports/reportMetrics';
-import type { ParameterCategoryCode } from '@/features/reports/types';
-
-export interface ViewPreferences {
-    tableFont: number;
-    technicalFont: number;
-    categories: Record<ParameterCategoryCode, boolean>;
-    showTags: boolean;
-    showMean: boolean;
-    showCharts: boolean;
-}
 
 export interface CentralCommentEntry {
     id: number;
@@ -49,7 +32,6 @@ export interface CentralCommentEntry {
 const props = withDefaults(
     defineProps<{
         dateReference: string;
-        preferences: ViewPreferences;
         summaryRows: SummarySystemRow[];
         summaryTotals: {
             total: number;
@@ -67,11 +49,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-    'update:preferences': [prefs: ViewPreferences];
     'update:toolsCollapsed': [collapsed: boolean];
-    setViewMode: [mode: 'all' | 'none' | 'compact'];
-    setChartsCollapsed: [collapsed: boolean];
-    resetPreferences: [];
     navigateSystem: [systemId: number];
     centralOpened: [];
 }>();
@@ -85,20 +63,14 @@ const MENU_OFFSET = 8;
 const MENU_VIEWPORT_MARGIN = 16;
 const MENU_MIN_FLIP_THRESHOLD = 220;
 
-const viewMenuOpen = ref(false);
 const navigateMenuOpen = ref(false);
 const summaryOpen = ref(false);
 const centralOpen = ref(false);
 const systemSearch = ref('');
 
-const viewMenuRef = ref<HTMLElement | null>(null);
 const navigateMenuRef = ref<HTMLElement | null>(null);
 const toolsContentRef = ref<HTMLElement | null>(null);
 
-const viewMenuLayout = ref<DropdownMenuLayout>({
-    maxHeight: 420,
-    placement: 'bottom',
-});
 const navigateMenuLayout = ref<DropdownMenuLayout>({
     maxHeight: 360,
     placement: 'bottom',
@@ -181,40 +153,6 @@ const orderedCentralComments = computed(() =>
     ),
 );
 
-const TABLE_COLUMN_OPTIONS: Array<{
-    key: 'showTags' | 'showMean' | 'showCharts';
-    label: string;
-    testId: string;
-}> = [
-    { key: 'showTags', label: 'Exibir TAGs', testId: 'toggle-show-tags' },
-    { key: 'showMean', label: 'Exibir Média', testId: 'toggle-show-mean' },
-    {
-        key: 'showCharts',
-        label: 'Exibir Gráficos',
-        testId: 'toggle-show-charts',
-    },
-];
-
-function updatePref<K extends keyof ViewPreferences>(
-    key: K,
-    value: ViewPreferences[K],
-) {
-    emit('update:preferences', {
-        ...props.preferences,
-        [key]: value,
-    });
-}
-
-function toggleCategory(code: ParameterCategoryCode) {
-    emit('update:preferences', {
-        ...props.preferences,
-        categories: {
-            ...props.preferences.categories,
-            [code]: !props.preferences.categories[code],
-        },
-    });
-}
-
 function computeDropdownMenuLayout(
     container: HTMLElement | null,
 ): DropdownMenuLayout {
@@ -250,24 +188,10 @@ function computeDropdownMenuLayout(
 }
 
 function syncOpenMenuLayouts(): void {
-    if (viewMenuOpen.value) {
-        viewMenuLayout.value = computeDropdownMenuLayout(viewMenuRef.value);
-    }
-
     if (navigateMenuOpen.value) {
         navigateMenuLayout.value = computeDropdownMenuLayout(
             navigateMenuRef.value,
         );
-    }
-}
-
-function toggleViewMenu(): void {
-    const nextOpen = !viewMenuOpen.value;
-    viewMenuOpen.value = nextOpen;
-
-    if (nextOpen) {
-        navigateMenuOpen.value = false;
-        viewMenuLayout.value = computeDropdownMenuLayout(viewMenuRef.value);
     }
 }
 
@@ -276,7 +200,6 @@ function toggleNavigateMenu(): void {
     navigateMenuOpen.value = nextOpen;
 
     if (nextOpen) {
-        viewMenuOpen.value = false;
         navigateMenuLayout.value = computeDropdownMenuLayout(
             navigateMenuRef.value,
         );
@@ -284,7 +207,6 @@ function toggleNavigateMenu(): void {
 }
 
 function closeMenus() {
-    viewMenuOpen.value = false;
     navigateMenuOpen.value = false;
 }
 
@@ -307,14 +229,6 @@ defineExpose({
 
 function handleClickOutside(event: MouseEvent) {
     const target = event.target as Node;
-
-    if (
-        viewMenuOpen.value &&
-        viewMenuRef.value &&
-        !viewMenuRef.value.contains(target)
-    ) {
-        viewMenuOpen.value = false;
-    }
 
     if (
         navigateMenuOpen.value &&
@@ -379,372 +293,6 @@ onUnmounted(() => {
                 class="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
             >
                 <div class="flex flex-wrap items-center gap-2">
-                    <!-- Opções de Visualização -->
-                    <div ref="viewMenuRef" class="relative">
-                        <button
-                            type="button"
-                            data-test="view-options-trigger"
-                            :aria-expanded="viewMenuOpen"
-                            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[11.5px] font-medium text-foreground transition hover:bg-muted"
-                            @click="toggleViewMenu"
-                        >
-                            <Table2 class="size-3.5 text-muted-foreground" />
-                            <span>Opções de Visualização</span>
-                            <ChevronDown
-                                class="size-3.5 text-muted-foreground"
-                            />
-                        </button>
-
-                        <div
-                            v-if="viewMenuOpen"
-                            data-test="view-options-menu"
-                            class="absolute left-0 z-50 w-[min(560px,calc(100vw-32px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl ring-1 ring-border/50"
-                            :class="
-                                viewMenuLayout.placement === 'top'
-                                    ? 'bottom-full mb-2'
-                                    : 'top-full mt-2'
-                            "
-                            :style="{
-                                maxHeight: `${viewMenuLayout.maxHeight}px`,
-                            }"
-                        >
-                            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                <!-- Coluna 1: Visualização das tabelas + Fontes -->
-                                <div class="space-y-1">
-                                    <div
-                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
-                                    >
-                                        Visualização das tabelas
-                                    </div>
-                                    <button
-                                        type="button"
-                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
-                                        @click="
-                                            emit('setViewMode', 'all');
-                                            viewMenuOpen = false;
-                                        "
-                                    >
-                                        <ChevronsDown
-                                            class="mt-0.5 size-4 shrink-0 text-primary"
-                                        />
-                                        <span>
-                                            <strong class="block font-semibold">
-                                                Exibir todas as tabelas
-                                            </strong>
-                                            <small
-                                                class="text-[11px] text-muted-foreground"
-                                            >
-                                                Resultados e considerações da
-                                                Consucal
-                                            </small>
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
-                                        @click="
-                                            emit('setViewMode', 'none');
-                                            viewMenuOpen = false;
-                                        "
-                                    >
-                                        <ChevronsUp
-                                            class="mt-0.5 size-4 shrink-0 text-primary"
-                                        />
-                                        <span>
-                                            <strong class="block font-semibold">
-                                                Ocultar todas as tabelas
-                                            </strong>
-                                            <small
-                                                class="text-[11px] text-muted-foreground"
-                                            >
-                                                Manter as considerações da
-                                                Consucal
-                                            </small>
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
-                                        @click="
-                                            emit('setViewMode', 'compact');
-                                            viewMenuOpen = false;
-                                        "
-                                    >
-                                        <PanelTopClose
-                                            class="mt-0.5 size-4 shrink-0 text-primary"
-                                        />
-                                        <span>
-                                            <strong class="block font-semibold">
-                                                Ocultar todo o conteúdo
-                                            </strong>
-                                            <small
-                                                class="text-[11px] text-muted-foreground"
-                                            >
-                                                Apenas títulos e indicadores;
-                                                oculta também os comentários
-                                            </small>
-                                        </span>
-                                    </button>
-
-                                    <hr class="my-2 border-border" />
-
-                                    <div
-                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
-                                    >
-                                        Visualização dos gráficos
-                                    </div>
-                                    <button
-                                        type="button"
-                                        data-test="expand-all-report-charts"
-                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
-                                        @click="
-                                            emit('setChartsCollapsed', false);
-                                            viewMenuOpen = false;
-                                        "
-                                    >
-                                        <ChevronsDown
-                                            class="mt-0.5 size-4 shrink-0 text-primary"
-                                        />
-                                        <span>
-                                            <strong class="block font-semibold">
-                                                Expandir todos os gráficos
-                                            </strong>
-                                            <small
-                                                class="text-[11px] text-muted-foreground"
-                                            >
-                                                Exibe todos os gráficos das
-                                                considerações
-                                            </small>
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        data-test="collapse-all-report-charts"
-                                        class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition hover:bg-muted"
-                                        @click="
-                                            emit('setChartsCollapsed', true);
-                                            viewMenuOpen = false;
-                                        "
-                                    >
-                                        <ChevronsUp
-                                            class="mt-0.5 size-4 shrink-0 text-primary"
-                                        />
-                                        <span>
-                                            <strong class="block font-semibold">
-                                                Minimizar todos os gráficos
-                                            </strong>
-                                            <small
-                                                class="text-[11px] text-muted-foreground"
-                                            >
-                                                Recolhe os gráficos mantendo os
-                                                títulos visíveis
-                                            </small>
-                                        </span>
-                                    </button>
-
-                                    <hr class="my-2 border-border" />
-
-                                    <div
-                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
-                                    >
-                                        Tamanho da fonte
-                                    </div>
-                                    <div class="space-y-2.5 px-1.5">
-                                        <div>
-                                            <div
-                                                class="flex justify-between text-xs"
-                                            >
-                                                <span>Tabelas</span>
-                                                <span
-                                                    class="font-semibold text-primary tabular-nums"
-                                                >
-                                                    {{ preferences.tableFont }}
-                                                    px
-                                                </span>
-                                            </div>
-                                            <input
-                                                :value="preferences.tableFont"
-                                                type="range"
-                                                min="11"
-                                                max="16"
-                                                step="1"
-                                                class="mt-1 w-full cursor-pointer accent-primary"
-                                                @input="
-                                                    updatePref(
-                                                        'tableFont',
-                                                        Number(
-                                                            (
-                                                                $event.target as HTMLInputElement
-                                                            ).value,
-                                                        ),
-                                                    )
-                                                "
-                                            />
-                                        </div>
-                                        <div>
-                                            <div
-                                                class="flex justify-between text-xs"
-                                            >
-                                                <span
-                                                    >Considerações
-                                                    Consucal</span
-                                                >
-                                                <span
-                                                    class="font-semibold text-primary tabular-nums"
-                                                >
-                                                    {{
-                                                        preferences.technicalFont
-                                                    }}
-                                                    px
-                                                </span>
-                                            </div>
-                                            <input
-                                                :value="
-                                                    preferences.technicalFont
-                                                "
-                                                type="range"
-                                                min="12"
-                                                max="18"
-                                                step="1"
-                                                class="mt-1 w-full cursor-pointer accent-primary"
-                                                @input="
-                                                    updatePref(
-                                                        'technicalFont',
-                                                        Number(
-                                                            (
-                                                                $event.target as HTMLInputElement
-                                                            ).value,
-                                                        ),
-                                                    )
-                                                "
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <!-- Coluna 2: Tipos de Dados + Colunas -->
-                                <div class="space-y-1">
-                                    <div
-                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
-                                    >
-                                        Tipos de dados
-                                    </div>
-                                    <button
-                                        v-for="code in PARAMETER_CATEGORY_CODES"
-                                        :key="code"
-                                        type="button"
-                                        role="switch"
-                                        :aria-checked="
-                                            preferences.categories[code]
-                                        "
-                                        :data-test="`toggle-category-${code}`"
-                                        class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-                                        @click="toggleCategory(code)"
-                                    >
-                                        <span class="flex items-center gap-2">
-                                            <span
-                                                class="inline-flex min-w-9 justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold"
-                                                :class="
-                                                    PARAMETER_CATEGORY_META[
-                                                        code
-                                                    ].badgeClass
-                                                "
-                                            >
-                                                {{ code }}
-                                            </span>
-                                            <span>{{
-                                                PARAMETER_CATEGORY_META[code]
-                                                    .label
-                                            }}</span>
-                                        </span>
-                                        <span
-                                            aria-hidden="true"
-                                            class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out"
-                                            :class="
-                                                preferences.categories[code]
-                                                    ? 'bg-primary'
-                                                    : 'bg-muted-foreground/30'
-                                            "
-                                        >
-                                            <span
-                                                class="pointer-events-none inline-block size-3 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out"
-                                                :class="
-                                                    preferences.categories[code]
-                                                        ? 'translate-x-3 bg-primary-foreground'
-                                                        : 'translate-x-0 bg-white'
-                                                "
-                                            />
-                                        </span>
-                                    </button>
-                                    <p
-                                        class="px-2 pt-1 text-[11px] leading-snug text-muted-foreground"
-                                    >
-                                        Altera apenas as linhas exibidas. Os
-                                        indicadores consideram todos os dados.
-                                    </p>
-
-                                    <hr class="my-2 border-border" />
-
-                                    <div
-                                        class="px-1.5 pb-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
-                                    >
-                                        Colunas da tabela
-                                    </div>
-                                    <button
-                                        v-for="option in TABLE_COLUMN_OPTIONS"
-                                        :key="option.key"
-                                        type="button"
-                                        role="switch"
-                                        :aria-checked="preferences[option.key]"
-                                        :data-test="option.testId"
-                                        class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-                                        @click="
-                                            updatePref(
-                                                option.key,
-                                                !preferences[option.key],
-                                            )
-                                        "
-                                    >
-                                        <span>{{ option.label }}</span>
-                                        <span
-                                            aria-hidden="true"
-                                            class="relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out"
-                                            :class="
-                                                preferences[option.key]
-                                                    ? 'bg-primary'
-                                                    : 'bg-muted-foreground/30'
-                                            "
-                                        >
-                                            <span
-                                                class="pointer-events-none inline-block size-3 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out"
-                                                :class="
-                                                    preferences[option.key]
-                                                        ? 'translate-x-3 bg-primary-foreground'
-                                                        : 'translate-x-0 bg-white'
-                                                "
-                                            />
-                                        </span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <hr class="my-2.5 border-border" />
-
-                            <button
-                                type="button"
-                                data-test="reset-view-preferences"
-                                class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted"
-                                @click="
-                                    emit('resetPreferences');
-                                    viewMenuOpen = false;
-                                "
-                            >
-                                <RotateCcw class="size-3.5" />
-                                <span>Restaurar padrão</span>
-                            </button>
-                        </div>
-                    </div>
-
                     <!-- Ir para sistema -->
                     <div ref="navigateMenuRef" class="relative">
                         <button

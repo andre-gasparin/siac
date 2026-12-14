@@ -241,6 +241,15 @@ export interface QuickCommentPayload {
 
 export type ParameterCategoryCode = 'ON' | 'LAB' | 'OP' | 'CALC' | 'PORT';
 
+export interface ViewPreferences {
+    tableFont: number;
+    technicalFont: number;
+    categories: Record<ParameterCategoryCode, boolean>;
+    showTags: boolean;
+    showMean: boolean;
+    showCharts: boolean;
+}
+
 export interface ReportShowItem {
     id: number;
     parent_report_item_id?: number | null;

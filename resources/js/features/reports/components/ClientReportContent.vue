@@ -18,12 +18,10 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import ClientReportCommentsSection from '@/features/reports/components/ClientReportCommentsSection.vue';
 import type { ClientReportCommentItem } from '@/features/reports/components/ClientReportCommentsSection.vue';
 import ClientReportDeviationsModal from '@/features/reports/components/ClientReportDeviationsModal.vue';
+import ClientReportFloatingMenus from '@/features/reports/components/ClientReportFloatingMenus.vue';
 import type { SummarySystemRow } from '@/features/reports/components/ClientReportSummaryPanel.vue';
 import ClientReportToolbar from '@/features/reports/components/ClientReportToolbar.vue';
-import type {
-    CentralCommentEntry,
-    ViewPreferences,
-} from '@/features/reports/components/ClientReportToolbar.vue';
+import type { CentralCommentEntry } from '@/features/reports/components/ClientReportToolbar.vue';
 import ParameterChartModal from '@/features/reports/components/ParameterChartModal.vue';
 import ReportCommentContent from '@/features/reports/components/ReportCommentContent.vue';
 import ReportHorizontalDataTable from '@/features/reports/components/ReportHorizontalDataTable.vue';
@@ -38,6 +36,7 @@ import type {
     ReportAccessSummary,
     ReportTableData,
     ReportTableParameter,
+    ViewPreferences,
 } from '@/features/reports/types';
 import { show as showReport } from '@/routes/reports';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
@@ -747,12 +746,20 @@ function updateComment(
         class="report-view-theme min-h-full w-full min-w-0 flex-1 bg-background text-foreground"
         :style="{ '--toolbar-height': `${toolbarHeight}px` }"
     >
-        <div class="mx-auto w-full max-w-[1640px] min-w-0 p-4 lg:p-6">
+        <div
+            class="mx-auto w-full min-w-0 p-4 lg:p-6"
+            :class="
+                systems.length > 0
+                    ? 'max-w-[1696px] md:px-3.5'
+                    : 'max-w-[1640px]'
+            "
+        >
             <!-- Área Administrativa (exclusiva da Prévia do Administrador) -->
             <section
                 v-if="isPreview"
                 aria-label="Área administrativa"
                 class="mb-4 rounded-xl border border-l-4 border-[var(--report-admin-border)] border-l-[var(--report-admin-accent)] bg-[var(--report-admin-bg)] p-4 text-[var(--report-admin-ink)] shadow-2xs"
+                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
             >
                 <div
                     class="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--report-admin-border)] pb-2.5"
@@ -899,11 +906,13 @@ function updateComment(
                 ref="dockAnchorRef"
                 aria-hidden="true"
                 class="h-0 [overflow-anchor:none]"
+                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
             />
             <div
                 ref="dockRef"
                 data-test="report-dock"
                 class="sticky top-0 z-30 -mt-1 mb-4 space-y-2 bg-background pt-1 pb-1 [overflow-anchor:none]"
+                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
             >
                 <!-- Cabeçalho Institucional do Relatório -->
                 <header
@@ -1105,17 +1114,12 @@ function updateComment(
                     v-if="systems.length > 0"
                     ref="toolbarRef"
                     :date-reference="report.date_reference"
-                    :preferences="preferences"
                     :summary-rows="summaryRows"
                     :summary-totals="summaryTotals"
                     :central-comments="centralComments"
                     :unread-comments-count="totalUnreadCommentsCount"
                     :tools-collapsed="toolsCollapsed"
-                    @update:preferences="(prefs) => (preferences = prefs)"
                     @update:tools-collapsed="setToolsCollapsed"
-                    @set-view-mode="setViewMode"
-                    @set-charts-collapsed="setChartsCollapsed"
-                    @reset-preferences="resetPreferences"
                     @navigate-system="navigateToBlock"
                     @central-opened="markAllCommentsSeen"
                 />
@@ -1125,93 +1129,281 @@ function updateComment(
                 aria-hidden="true"
                 data-test="report-dock-spacer"
                 class="pointer-events-none [overflow-anchor:none]"
+                :class="systems.length > 0 ? 'md:ml-[62px]' : ''"
                 :style="{ height: `${dockSpacerHeight}px` }"
             />
 
-            <div class="grid min-w-0 gap-4">
-                <!-- Estado Vazio -->
-                <div
-                    v-if="systems.length === 0"
-                    class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 py-16 text-center"
-                >
-                    <p class="text-sm font-medium text-foreground">
-                        Nenhum sistema habilitado ou com dados cadastrados neste
-                        relatório.
-                    </p>
-                </div>
+            <div
+                class="min-w-0"
+                :class="
+                    systems.length > 0
+                        ? 'md:grid md:grid-cols-[48px_minmax(0,1fr)] md:gap-x-3.5'
+                        : ''
+                "
+            >
+                <!-- Menus Flutuantes Laterais (Organização do relatório + Elementos exibidos) -->
+                <ClientReportFloatingMenus
+                    v-if="systems.length > 0"
+                    :preferences="preferences"
+                    @update:preferences="(prefs) => (preferences = prefs)"
+                    @set-view-mode="setViewMode"
+                    @set-charts-collapsed="setChartsCollapsed"
+                    @reset-preferences="resetPreferences"
+                />
 
-                <!-- Blocos dos Sistemas -->
-                <section
-                    v-for="system in systems"
-                    :id="`report-block-${system.id}`"
-                    :key="system.id"
-                    class="scroll-mt-[calc(var(--toolbar-height,160px)+12px)] overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs transition duration-300"
-                    :class="
-                        highlightedBlockId === system.id
-                            ? 'ring-2 ring-primary'
-                            : ''
-                    "
-                >
-                    <!-- Faixa de Agrupamento (quando houver múltiplos sistemas no bloco) -->
+                <div class="grid min-w-0 gap-4">
+                    <!-- Estado Vazio -->
                     <div
-                        v-if="isGroupedBlock(system)"
-                        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--report-group-border)] bg-[var(--report-group-bg)] px-4 py-2 text-[11px] font-semibold text-[var(--report-group-ink)]"
+                        v-if="systems.length === 0"
+                        class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 py-16 text-center"
                     >
-                        <span class="inline-flex items-center gap-1.5">
-                            <Link2 class="size-3.5" />
-                            <span>Sistemas agrupados</span>
-                        </span>
-
-                        <div
-                            role="group"
-                            aria-label="Apresentação das tabelas agrupadas"
-                            class="inline-flex items-center gap-1 rounded-md border border-[var(--report-group-border)] bg-transparent p-0.5 text-[11px]"
-                        >
-                            <button
-                                type="button"
-                                :aria-pressed="
-                                    getGroupMode(system.id) === 'system'
-                                "
-                                class="rounded px-2.5 py-1 font-medium transition"
-                                :class="
-                                    getGroupMode(system.id) === 'system'
-                                        ? 'bg-card font-bold text-foreground shadow-2xs'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                "
-                                @click="setGroupMode(system.id, 'system')"
-                            >
-                                Por sistema
-                            </button>
-                            <button
-                                type="button"
-                                :aria-pressed="
-                                    getGroupMode(system.id) === 'parameter'
-                                "
-                                class="rounded px-2.5 py-1 font-medium transition"
-                                :class="
-                                    getGroupMode(system.id) === 'parameter'
-                                        ? 'bg-card font-bold text-foreground shadow-2xs'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                "
-                                @click="setGroupMode(system.id, 'parameter')"
-                            >
-                                Por parâmetro
-                            </button>
-                        </div>
+                        <p class="text-sm font-medium text-foreground">
+                            Nenhum sistema habilitado ou com dados cadastrados
+                            neste relatório.
+                        </p>
                     </div>
 
-                    <!-- Cabeçalho(s) do(s) Sistema(s) (fundo azul suave + barra lateral azul + indicadores) -->
-                    <div
-                        class="divide-y divide-[var(--report-soft-blue-border)] border-b border-[var(--report-soft-blue-border)] bg-[var(--report-soft-blue)]"
+                    <!-- Blocos dos Sistemas -->
+                    <section
+                        v-for="system in systems"
+                        :id="`report-block-${system.id}`"
+                        :key="system.id"
+                        class="scroll-mt-[calc(var(--toolbar-height,160px)+12px)] overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs transition duration-300"
+                        :class="
+                            highlightedBlockId === system.id
+                                ? 'ring-2 ring-primary'
+                                : ''
+                        "
                     >
-                        <template v-if="isGroupedBlock(system)">
+                        <!-- Faixa de Agrupamento (quando houver múltiplos sistemas no bloco) -->
+                        <div
+                            v-if="isGroupedBlock(system)"
+                            class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--report-group-border)] bg-[var(--report-group-bg)] px-4 py-2 text-[11px] font-semibold text-[var(--report-group-ink)]"
+                        >
+                            <span class="inline-flex items-center gap-1.5">
+                                <Link2 class="size-3.5" />
+                                <span>Sistemas agrupados</span>
+                            </span>
+
                             <div
-                                v-for="sub in getSubSystems(system)"
-                                :key="sub.id"
+                                role="group"
+                                aria-label="Apresentação das tabelas agrupadas"
+                                class="inline-flex items-center gap-1 rounded-md border border-[var(--report-group-border)] bg-transparent p-0.5 text-[11px]"
+                            >
+                                <button
+                                    type="button"
+                                    :aria-pressed="
+                                        getGroupMode(system.id) === 'system'
+                                    "
+                                    class="rounded px-2.5 py-1 font-medium transition"
+                                    :class="
+                                        getGroupMode(system.id) === 'system'
+                                            ? 'bg-card font-bold text-foreground shadow-2xs'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    "
+                                    @click="setGroupMode(system.id, 'system')"
+                                >
+                                    Por sistema
+                                </button>
+                                <button
+                                    type="button"
+                                    :aria-pressed="
+                                        getGroupMode(system.id) === 'parameter'
+                                    "
+                                    class="rounded px-2.5 py-1 font-medium transition"
+                                    :class="
+                                        getGroupMode(system.id) === 'parameter'
+                                            ? 'bg-card font-bold text-foreground shadow-2xs'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    "
+                                    @click="
+                                        setGroupMode(system.id, 'parameter')
+                                    "
+                                >
+                                    Por parâmetro
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Cabeçalho(s) do(s) Sistema(s) (fundo azul suave + barra lateral azul + indicadores) -->
+                        <div
+                            class="divide-y divide-[var(--report-soft-blue-border)] border-b border-[var(--report-soft-blue-border)] bg-[var(--report-soft-blue)]"
+                        >
+                            <template v-if="isGroupedBlock(system)">
+                                <div
+                                    v-for="sub in getSubSystems(system)"
+                                    :key="sub.id"
+                                    role="button"
+                                    tabindex="0"
+                                    :aria-expanded="isTableOpen(system)"
+                                    class="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-[var(--report-hover)]"
+                                    @click="
+                                        handleBlockHeaderClick($event, system)
+                                    "
+                                    @keydown.enter.prevent="toggleTable(system)"
+                                    @keydown.space.prevent="toggleTable(system)"
+                                >
+                                    <div
+                                        class="flex min-w-0 flex-1 items-center gap-2.5"
+                                    >
+                                        <span
+                                            class="h-6 w-1 shrink-0 rounded-full bg-primary"
+                                        />
+                                        <h2
+                                            class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
+                                        >
+                                            {{ sub.name }}
+                                        </h2>
+                                        <span
+                                            v-if="system.item.is_stopped"
+                                            class="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                                        >
+                                            Sistema parado
+                                        </span>
+                                    </div>
+
+                                    <div
+                                        class="flex flex-wrap items-center gap-3 text-xs tabular-nums"
+                                    >
+                                        <template
+                                            v-if="
+                                                getMetricsForBlock(
+                                                    system,
+                                                    sub.id,
+                                                ).total > 0
+                                            "
+                                        >
+                                            <span class="text-muted-foreground">
+                                                <strong
+                                                    class="text-foreground"
+                                                    >{{
+                                                        getMetricsForBlock(
+                                                            system,
+                                                            sub.id,
+                                                        ).total
+                                                    }}</strong
+                                                >
+                                                dados ·
+                                                <strong
+                                                    class="text-foreground"
+                                                    >{{
+                                                        getMetricsForBlock(
+                                                            system,
+                                                            sub.id,
+                                                        ).eligible
+                                                    }}</strong
+                                                >
+                                                avaliáveis
+                                            </span>
+
+                                            <button
+                                                v-if="
+                                                    getMetricsForBlock(
+                                                        system,
+                                                        sub.id,
+                                                    ).deviations > 0
+                                                "
+                                                type="button"
+                                                title="Consultar resultados em desvio"
+                                                class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
+                                                @click.stop="
+                                                    openDeviations(
+                                                        system,
+                                                        sub.id,
+                                                        sub.name,
+                                                    )
+                                                "
+                                            >
+                                                <AlertTriangle
+                                                    class="size-3.5"
+                                                />
+                                                <span>
+                                                    {{
+                                                        getMetricsForBlock(
+                                                            system,
+                                                            sub.id,
+                                                        ).deviations
+                                                    }}
+                                                    {{
+                                                        getMetricsForBlock(
+                                                            system,
+                                                            sub.id,
+                                                        ).deviations === 1
+                                                            ? 'desvio'
+                                                            : 'desvios'
+                                                    }}
+                                                    ({{
+                                                        getMetricsForBlock(
+                                                            system,
+                                                            sub.id,
+                                                        ).deviationPct
+                                                    }})
+                                                </span>
+                                            </button>
+                                            <span
+                                                v-else-if="
+                                                    getMetricsForBlock(
+                                                        system,
+                                                        sub.id,
+                                                    ).eligible > 0
+                                                "
+                                                class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
+                                            >
+                                                <CheckCircle2
+                                                    class="size-3.5"
+                                                />
+                                                <span>0 desvios (0,0%)</span>
+                                            </span>
+                                            <span
+                                                v-else
+                                                class="text-muted-foreground"
+                                            >
+                                                Sem resultados avaliáveis
+                                            </span>
+                                        </template>
+                                        <span
+                                            v-else
+                                            class="text-muted-foreground"
+                                        >
+                                            Sem dados
+                                        </span>
+
+                                        <button
+                                            type="button"
+                                            :aria-expanded="isTableOpen(system)"
+                                            :title="
+                                                isTableOpen(system)
+                                                    ? 'Ocultar tabela'
+                                                    : 'Exibir tabela'
+                                            "
+                                            class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-card/80 text-primary transition hover:bg-card"
+                                            @click.stop="toggleTable(system)"
+                                        >
+                                            <ChevronDown
+                                                class="size-4 transition-transform duration-200"
+                                                :class="
+                                                    isTableOpen(system)
+                                                        ? 'rotate-180'
+                                                        : ''
+                                                "
+                                            />
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <!-- Sistema Individual -->
+                            <div
+                                v-else
                                 role="button"
                                 tabindex="0"
                                 :aria-expanded="isTableOpen(system)"
-                                class="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-[var(--report-hover)]"
+                                class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition"
+                                :class="
+                                    dataBySystem[system.id]
+                                        ? 'cursor-pointer hover:bg-[var(--report-hover)]'
+                                        : ''
+                                "
                                 @click="handleBlockHeaderClick($event, system)"
                                 @keydown.enter.prevent="toggleTable(system)"
                                 @keydown.space.prevent="toggleTable(system)"
@@ -1225,7 +1417,7 @@ function updateComment(
                                     <h2
                                         class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
                                     >
-                                        {{ sub.name }}
+                                        {{ system.name }}
                                     </h2>
                                     <span
                                         v-if="system.item.is_stopped"
@@ -1240,75 +1432,53 @@ function updateComment(
                                 >
                                     <template
                                         v-if="
-                                            getMetricsForBlock(system, sub.id)
-                                                .total > 0
+                                            getMetricsForBlock(system).total > 0
                                         "
                                     >
                                         <span class="text-muted-foreground">
                                             <strong class="text-foreground">{{
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).total
+                                                getMetricsForBlock(system).total
                                             }}</strong>
                                             dados ·
                                             <strong class="text-foreground">{{
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).eligible
+                                                getMetricsForBlock(system)
+                                                    .eligible
                                             }}</strong>
                                             avaliáveis
                                         </span>
 
                                         <button
                                             v-if="
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).deviations > 0
+                                                getMetricsForBlock(system)
+                                                    .deviations > 0
                                             "
                                             type="button"
                                             title="Consultar resultados em desvio"
                                             class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
-                                            @click.stop="
-                                                openDeviations(
-                                                    system,
-                                                    sub.id,
-                                                    sub.name,
-                                                )
-                                            "
+                                            @click.stop="openDeviations(system)"
                                         >
                                             <AlertTriangle class="size-3.5" />
                                             <span>
                                                 {{
-                                                    getMetricsForBlock(
-                                                        system,
-                                                        sub.id,
-                                                    ).deviations
+                                                    getMetricsForBlock(system)
+                                                        .deviations
                                                 }}
                                                 {{
-                                                    getMetricsForBlock(
-                                                        system,
-                                                        sub.id,
-                                                    ).deviations === 1
+                                                    getMetricsForBlock(system)
+                                                        .deviations === 1
                                                         ? 'desvio'
                                                         : 'desvios'
                                                 }}
                                                 ({{
-                                                    getMetricsForBlock(
-                                                        system,
-                                                        sub.id,
-                                                    ).deviationPct
+                                                    getMetricsForBlock(system)
+                                                        .deviationPct
                                                 }})
                                             </span>
                                         </button>
                                         <span
                                             v-else-if="
-                                                getMetricsForBlock(
-                                                    system,
-                                                    sub.id,
-                                                ).eligible > 0
+                                                getMetricsForBlock(system)
+                                                    .eligible > 0
                                             "
                                             class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
                                         >
@@ -1322,12 +1492,15 @@ function updateComment(
                                             Sem resultados avaliáveis
                                         </span>
                                     </template>
+
                                     <span v-else class="text-muted-foreground">
                                         Sem dados
                                     </span>
 
                                     <button
+                                        v-if="dataBySystem[system.id]"
                                         type="button"
+                                        data-test="toggle-system-table-btn"
                                         :aria-expanded="isTableOpen(system)"
                                         :title="
                                             isTableOpen(system)
@@ -1348,290 +1521,176 @@ function updateComment(
                                     </button>
                                 </div>
                             </div>
-                        </template>
+                        </div>
 
-                        <!-- Sistema Individual -->
+                        <!-- Tabelas Analíticas do Sistema (ocultas se compact mode ou hide_data) -->
                         <div
-                            v-else
-                            role="button"
-                            tabindex="0"
-                            :aria-expanded="isTableOpen(system)"
-                            class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition"
-                            :class="
-                                dataBySystem[system.id]
-                                    ? 'cursor-pointer hover:bg-[var(--report-hover)]'
-                                    : ''
+                            v-if="
+                                !compactBlockIds[system.id] &&
+                                isTableOpen(system)
                             "
-                            @click="handleBlockHeaderClick($event, system)"
-                            @keydown.enter.prevent="toggleTable(system)"
-                            @keydown.space.prevent="toggleTable(system)"
+                            class="space-y-4 border-t border-border p-4"
                         >
-                            <div
-                                class="flex min-w-0 flex-1 items-center gap-2.5"
-                            >
-                                <span
-                                    class="h-6 w-1 shrink-0 rounded-full bg-primary"
-                                />
-                                <h2
-                                    class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
-                                >
-                                    {{ system.name }}
-                                </h2>
-                                <span
-                                    v-if="system.item.is_stopped"
-                                    class="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
-                                >
-                                    Sistema parado
-                                </span>
-                            </div>
+                            <!-- Modo Comparativo Por Parâmetro -->
+                            <ReportHorizontalDataTable
+                                v-if="
+                                    isGroupedBlock(system) &&
+                                    getGroupMode(system.id) === 'parameter'
+                                "
+                                :parameters="
+                                    dataBySystem[system.id]?.parameters ?? []
+                                "
+                                :rows="dataBySystem[system.id]?.rows ?? []"
+                                :averages="dataBySystem[system.id]?.averages"
+                                :visible-categories="preferences.categories"
+                                :show-tags="preferences.showTags"
+                                :show-mean="preferences.showMean"
+                                :show-charts="preferences.showCharts"
+                                :show-system-column="true"
+                                :table-font-size="preferences.tableFont"
+                                :hide-grouped-filter="true"
+                                @chart="
+                                    (paramId, type) =>
+                                        openChart(system, paramId, type)
+                                "
+                            />
 
-                            <div
-                                class="flex flex-wrap items-center gap-3 text-xs tabular-nums"
-                            >
-                                <template
-                                    v-if="getMetricsForBlock(system).total > 0"
+                            <!-- Modo Padrão Por Sistema (uma tabela por integrante quando agrupado) -->
+                            <template v-else-if="isGroupedBlock(system)">
+                                <div
+                                    v-for="sub in getSubSystems(system)"
+                                    :key="`table-${sub.id}`"
+                                    class="space-y-2"
                                 >
-                                    <span class="text-muted-foreground">
-                                        <strong class="text-foreground">{{
-                                            getMetricsForBlock(system).total
-                                        }}</strong>
-                                        dados ·
-                                        <strong class="text-foreground">{{
-                                            getMetricsForBlock(system).eligible
-                                        }}</strong>
-                                        avaliáveis
-                                    </span>
-
-                                    <button
-                                        v-if="
-                                            getMetricsForBlock(system)
-                                                .deviations > 0
-                                        "
-                                        type="button"
-                                        title="Consultar resultados em desvio"
-                                        class="inline-flex items-center gap-1 font-bold text-red-600 underline underline-offset-2 hover:opacity-80 dark:text-red-400"
-                                        @click.stop="openDeviations(system)"
+                                    <div
+                                        class="border-l-3 border-primary pl-2.5 text-xs font-bold text-foreground"
                                     >
-                                        <AlertTriangle class="size-3.5" />
-                                        <span>
-                                            {{
-                                                getMetricsForBlock(system)
-                                                    .deviations
-                                            }}
-                                            {{
-                                                getMetricsForBlock(system)
-                                                    .deviations === 1
-                                                    ? 'desvio'
-                                                    : 'desvios'
-                                            }}
-                                            ({{
-                                                getMetricsForBlock(system)
-                                                    .deviationPct
-                                            }})
-                                        </span>
-                                    </button>
-                                    <span
-                                        v-else-if="
-                                            getMetricsForBlock(system)
-                                                .eligible > 0
+                                        {{ sub.name }}
+                                    </div>
+                                    <ReportHorizontalDataTable
+                                        :parameters="sub.parameters"
+                                        :rows="
+                                            dataBySystem[system.id]?.rows ?? []
                                         "
-                                        class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
-                                    >
-                                        <CheckCircle2 class="size-3.5" />
-                                        <span>0 desvios (0,0%)</span>
-                                    </span>
-                                    <span v-else class="text-muted-foreground">
-                                        Sem resultados avaliáveis
-                                    </span>
-                                </template>
-
-                                <span v-else class="text-muted-foreground">
-                                    Sem dados
-                                </span>
-
-                                <button
-                                    v-if="dataBySystem[system.id]"
-                                    type="button"
-                                    data-test="toggle-system-table-btn"
-                                    :aria-expanded="isTableOpen(system)"
-                                    :title="
-                                        isTableOpen(system)
-                                            ? 'Ocultar tabela'
-                                            : 'Exibir tabela'
-                                    "
-                                    class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-card/80 text-primary transition hover:bg-card"
-                                    @click.stop="toggleTable(system)"
-                                >
-                                    <ChevronDown
-                                        class="size-4 transition-transform duration-200"
-                                        :class="
-                                            isTableOpen(system)
-                                                ? 'rotate-180'
-                                                : ''
+                                        :averages="
+                                            dataBySystem[system.id]?.averages
+                                        "
+                                        :visible-categories="
+                                            preferences.categories
+                                        "
+                                        :show-tags="preferences.showTags"
+                                        :show-mean="preferences.showMean"
+                                        :show-charts="preferences.showCharts"
+                                        :table-font-size="preferences.tableFont"
+                                        :hide-grouped-filter="true"
+                                        @chart="
+                                            (paramId, type) =>
+                                                openChart(system, paramId, type)
                                         "
                                     />
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Tabelas Analíticas do Sistema (ocultas se compact mode ou hide_data) -->
-                    <div
-                        v-if="
-                            !compactBlockIds[system.id] && isTableOpen(system)
-                        "
-                        class="space-y-4 border-t border-border p-4"
-                    >
-                        <!-- Modo Comparativo Por Parâmetro -->
-                        <ReportHorizontalDataTable
-                            v-if="
-                                isGroupedBlock(system) &&
-                                getGroupMode(system.id) === 'parameter'
-                            "
-                            :parameters="
-                                dataBySystem[system.id]?.parameters ?? []
-                            "
-                            :rows="dataBySystem[system.id]?.rows ?? []"
-                            :averages="dataBySystem[system.id]?.averages"
-                            :visible-categories="preferences.categories"
-                            :show-tags="preferences.showTags"
-                            :show-mean="preferences.showMean"
-                            :show-charts="preferences.showCharts"
-                            :show-system-column="true"
-                            :table-font-size="preferences.tableFont"
-                            :hide-grouped-filter="true"
-                            @chart="
-                                (paramId, type) =>
-                                    openChart(system, paramId, type)
-                            "
-                        />
-
-                        <!-- Modo Padrão Por Sistema (uma tabela por integrante quando agrupado) -->
-                        <template v-else-if="isGroupedBlock(system)">
-                            <div
-                                v-for="sub in getSubSystems(system)"
-                                :key="`table-${sub.id}`"
-                                class="space-y-2"
-                            >
-                                <div
-                                    class="border-l-3 border-primary pl-2.5 text-xs font-bold text-foreground"
-                                >
-                                    {{ sub.name }}
                                 </div>
-                                <ReportHorizontalDataTable
-                                    :parameters="sub.parameters"
-                                    :rows="dataBySystem[system.id]?.rows ?? []"
-                                    :averages="
-                                        dataBySystem[system.id]?.averages
-                                    "
-                                    :visible-categories="preferences.categories"
-                                    :show-tags="preferences.showTags"
-                                    :show-mean="preferences.showMean"
-                                    :show-charts="preferences.showCharts"
-                                    :table-font-size="preferences.tableFont"
-                                    :hide-grouped-filter="true"
-                                    @chart="
-                                        (paramId, type) =>
-                                            openChart(system, paramId, type)
-                                    "
+                            </template>
+
+                            <!-- Sistema Individual -->
+                            <ReportHorizontalDataTable
+                                v-else
+                                :parameters="
+                                    dataBySystem[system.id]?.parameters ?? []
+                                "
+                                :rows="dataBySystem[system.id]?.rows ?? []"
+                                :averages="dataBySystem[system.id]?.averages"
+                                :visible-categories="preferences.categories"
+                                :show-tags="preferences.showTags"
+                                :show-mean="preferences.showMean"
+                                :show-charts="preferences.showCharts"
+                                :table-font-size="preferences.tableFont"
+                                :hide-grouped-filter="true"
+                                @chart="
+                                    (paramId, type) =>
+                                        openChart(system, paramId, type)
+                                "
+                            />
+                        </div>
+
+                        <!-- Considerações Consucal (ocultas apenas no modo "Ocultar todo o conteúdo") -->
+                        <div
+                            v-if="!compactBlockIds[system.id]"
+                            class="border-t border-border p-4 lg:px-5"
+                        >
+                            <div
+                                data-test="considerations-heading"
+                                class="mb-3 flex items-center gap-2 font-bold text-[var(--report-blue-dark)]"
+                                :style="{
+                                    fontSize: `${preferences.technicalFont + 2}px`,
+                                }"
+                            >
+                                <ClipboardList
+                                    class="size-5 shrink-0 text-primary"
+                                />
+                                <h3 class="leading-snug font-bold">
+                                    Considerações Consucal
+                                </h3>
+                            </div>
+
+                            <div
+                                v-if="system.item.comment"
+                                :style="{
+                                    fontSize: `${preferences.technicalFont}px`,
+                                }"
+                            >
+                                <ReportCommentContent
+                                    :html="system.item.comment"
+                                    :document="system.item.document"
+                                    :charts="system.item.charts"
+                                    :team-slug="currentTeam?.slug"
+                                    :chart-collapse-signal="chartCollapseSignal"
                                 />
                             </div>
-                        </template>
+                            <p
+                                v-else
+                                class="text-xs text-muted-foreground italic"
+                            >
+                                Sem considerações registradas para este bloco.
+                            </p>
+                        </div>
 
-                        <!-- Sistema Individual -->
-                        <ReportHorizontalDataTable
-                            v-else
-                            :parameters="
-                                dataBySystem[system.id]?.parameters ?? []
+                        <!-- Comentários / Respostas (Faixa compacta expansível conforme HTML) -->
+                        <ClientReportCommentsSection
+                            v-if="!compactBlockIds[system.id]"
+                            :ref="
+                                (el) => {
+                                    commentSectionRefs[system.id] =
+                                        el as InstanceType<
+                                            typeof ClientReportCommentsSection
+                                        > | null;
+                                }
                             "
-                            :rows="dataBySystem[system.id]?.rows ?? []"
-                            :averages="dataBySystem[system.id]?.averages"
-                            :visible-categories="preferences.categories"
-                            :show-tags="preferences.showTags"
-                            :show-mean="preferences.showMean"
-                            :show-charts="preferences.showCharts"
-                            :table-font-size="preferences.tableFont"
-                            :hide-grouped-filter="true"
-                            @chart="
-                                (paramId, type) =>
-                                    openChart(system, paramId, type)
+                            :system-id="system.id"
+                            :report-item-id="system.item.id"
+                            :comments="system.item.comments"
+                            :is-open="Boolean(repliesOpenByBlock[system.id])"
+                            :is-composing="Boolean(composingByBlock[system.id])"
+                            :is-submitting="
+                                Boolean(isSubmittingComment[system.item.id])
+                            "
+                            :can-edit="Boolean(commentUpdateUrlGenerator)"
+                            :unread-count="getUnreadCountForSystem(system)"
+                            :feedback-message="
+                                commentFeedbackByBlock[system.id] ?? ''
+                            "
+                            @toggle-open="toggleReplies(system)"
+                            @toggle-compose="toggleCompose(system)"
+                            @cancel-compose="cancelCompose(system)"
+                            @submit-comment="
+                                (body) => publishComment(system, body)
+                            "
+                            @update-comment="
+                                (commentId, body) =>
+                                    updateComment(system, commentId, body)
                             "
                         />
-                    </div>
-
-                    <!-- Considerações Consucal (ocultas apenas no modo "Ocultar todo o conteúdo") -->
-                    <div
-                        v-if="!compactBlockIds[system.id]"
-                        class="border-t border-border p-4 lg:px-5"
-                    >
-                        <div
-                            data-test="considerations-heading"
-                            class="mb-3 flex items-center gap-2 font-bold text-[var(--report-blue-dark)]"
-                            :style="{
-                                fontSize: `${preferences.technicalFont + 2}px`,
-                            }"
-                        >
-                            <ClipboardList
-                                class="size-5 shrink-0 text-primary"
-                            />
-                            <h3 class="leading-snug font-bold">
-                                Considerações Consucal
-                            </h3>
-                        </div>
-
-                        <div
-                            v-if="system.item.comment"
-                            :style="{
-                                fontSize: `${preferences.technicalFont}px`,
-                            }"
-                        >
-                            <ReportCommentContent
-                                :html="system.item.comment"
-                                :document="system.item.document"
-                                :charts="system.item.charts"
-                                :team-slug="currentTeam?.slug"
-                                :chart-collapse-signal="chartCollapseSignal"
-                            />
-                        </div>
-                        <p v-else class="text-xs text-muted-foreground italic">
-                            Sem considerações registradas para este bloco.
-                        </p>
-                    </div>
-
-                    <!-- Comentários / Respostas (Faixa compacta expansível conforme HTML) -->
-                    <ClientReportCommentsSection
-                        v-if="!compactBlockIds[system.id]"
-                        :ref="
-                            (el) => {
-                                commentSectionRefs[system.id] =
-                                    el as InstanceType<
-                                        typeof ClientReportCommentsSection
-                                    > | null;
-                            }
-                        "
-                        :system-id="system.id"
-                        :report-item-id="system.item.id"
-                        :comments="system.item.comments"
-                        :is-open="Boolean(repliesOpenByBlock[system.id])"
-                        :is-composing="Boolean(composingByBlock[system.id])"
-                        :is-submitting="
-                            Boolean(isSubmittingComment[system.item.id])
-                        "
-                        :can-edit="Boolean(commentUpdateUrlGenerator)"
-                        :unread-count="getUnreadCountForSystem(system)"
-                        :feedback-message="
-                            commentFeedbackByBlock[system.id] ?? ''
-                        "
-                        @toggle-open="toggleReplies(system)"
-                        @toggle-compose="toggleCompose(system)"
-                        @cancel-compose="cancelCompose(system)"
-                        @submit-comment="(body) => publishComment(system, body)"
-                        @update-comment="
-                            (commentId, body) =>
-                                updateComment(system, commentId, body)
-                        "
-                    />
-                </section>
+                    </section>
+                </div>
             </div>
         </div>
 

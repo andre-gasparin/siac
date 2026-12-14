@@ -160,8 +160,10 @@ test('report preview hides tags by default with tooltip icon and renders switch 
 
     $this->actingAs($admin);
 
-    $viewOptionsTrigger = '[data-test="view-options-trigger"]';
-    $viewOptionsMenu = '[data-test="view-options-menu"]';
+    $organizationTrigger = '[data-test="floating-organization-trigger"]';
+    $organizationMenu = '[data-test="floating-organization-menu"]';
+    $elementsTrigger = '[data-test="floating-elements-trigger"]';
+    $elementsMenu = '[data-test="floating-elements-menu"]';
     $showTagsSwitch = '[data-test="toggle-show-tags"]';
     $tagIcon = '[data-test="parameter-tag-icon"]';
     $tagRow = '[data-test="parameter-tag-row"]';
@@ -171,6 +173,7 @@ test('report preview hides tags by default with tooltip icon and renders switch 
         ->desktop()
         ->assertSee('Caldeira Principal')
         ->assertDontSee('TAG: PH-CALD-01')
+        ->assertScript("document.querySelector('[data-test=\"view-options-trigger\"]') === null", true)
         ->assertScript("document.querySelectorAll('{$tagRow}').length", 0)
         ->assertScript("document.querySelectorAll('{$tagIcon}').length", 1)
         ->assertAttribute($tagIcon, 'aria-label', 'TAG: PH-CALD-01');
@@ -178,10 +181,21 @@ test('report preview hides tags by default with tooltip icon and renders switch 
     $page->hover($tagIcon)
         ->assertSee('TAG: PH-CALD-01');
 
-    $page->click($viewOptionsTrigger)
-        ->assertVisible($viewOptionsMenu)
-        ->assertScript("document.querySelectorAll('{$viewOptionsMenu} input[type=\"checkbox\"]').length", 0)
-        ->assertScript("document.querySelectorAll('{$viewOptionsMenu} button[role=\"switch\"]').length", 8)
+    // Menu 1: Organização do relatório
+    $page->click($organizationTrigger)
+        ->assertVisible($organizationMenu)
+        ->assertSeeIn($organizationMenu, 'Organização do relatório')
+        ->assertSeeIn($organizationMenu, 'Exibir todas as tabelas')
+        ->assertSeeIn($organizationMenu, 'Recolher todos os gráficos')
+        ->assertSeeIn($organizationMenu, 'Considerações Consucal');
+
+    // Alternar para Menu 2: Elementos exibidos
+    $page->click($elementsTrigger)
+        ->assertVisible($elementsMenu)
+        ->assertSeeIn($elementsMenu, 'Elementos exibidos')
+        ->assertScript("document.querySelector('{$organizationMenu}') === null", true)
+        ->assertScript("document.querySelectorAll('{$elementsMenu} input[type=\"checkbox\"]').length", 0)
+        ->assertScript("document.querySelectorAll('{$elementsMenu} button[role=\"switch\"]').length", 8)
         ->assertAriaAttribute($showTagsSwitch, 'checked', 'false')
         ->assertAriaAttribute('[data-test="toggle-show-mean"]', 'checked', 'true')
         ->assertAriaAttribute('[data-test="toggle-show-charts"]', 'checked', 'true')
@@ -197,13 +211,13 @@ test('report preview hides tags by default with tooltip icon and renders switch 
         ->assertScript("document.querySelectorAll('{$tagRow}').length", 0)
         ->assertScript("document.querySelectorAll('{$tagIcon}').length", 1);
 
-    $page->click($viewOptionsTrigger)
+    $page->click($elementsTrigger)
         ->assertAriaAttribute($showTagsSwitch, 'checked', 'false')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 });
 
-test('report preview view options menu always fits inside the viewport using its own scroll', function () {
+test('report preview floating view menus always fit inside the viewport using their own scroll', function () {
     $admin = User::factory()->create(['is_admin' => true]);
     $team = Team::factory()->create();
     $team->members()->attach($admin, ['role' => 'admin']);
@@ -235,18 +249,28 @@ test('report preview view options menu always fits inside the viewport using its
 
     $this->actingAs($admin);
 
-    $viewOptionsTrigger = '[data-test="view-options-trigger"]';
-    $viewOptionsMenu = '[data-test="view-options-menu"]';
+    $organizationTrigger = '[data-test="floating-organization-trigger"]';
+    $organizationMenu = '[data-test="floating-organization-menu"]';
+    $elementsTrigger = '[data-test="floating-elements-trigger"]';
+    $elementsMenu = '[data-test="floating-elements-menu"]';
     $resetButton = '[data-test="reset-view-preferences"]';
 
     $page = visit(route('reports.preview', [$team, $report]))
         ->resize(1280, 640)
         ->assertSee('Relatório de Controle Químico')
-        ->click($viewOptionsTrigger)
-        ->assertVisible($viewOptionsMenu)
-        ->assertScript("(() => { const rect = document.querySelector('{$viewOptionsMenu}').getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= window.innerHeight; })()", true);
+        ->click($organizationTrigger)
+        ->assertVisible($organizationMenu)
+        ->assertScript("(() => { const rect = document.querySelector('{$organizationMenu}').getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= window.innerHeight; })()", true);
 
-    $page->script("(() => { const menu = document.querySelector('{$viewOptionsMenu}'); menu.scrollTop = menu.scrollHeight; })()");
+    $page->script("(() => { const menu = document.querySelector('{$organizationMenu}'); menu.scrollTop = menu.scrollHeight; })()");
+
+    $page->assertScript("(() => { const rect = document.querySelector('{$resetButton}').getBoundingClientRect(); return window.scrollY === 0 && rect.top >= 0 && rect.bottom <= window.innerHeight; })()", true);
+
+    $page->click($elementsTrigger)
+        ->assertVisible($elementsMenu)
+        ->assertScript("(() => { const rect = document.querySelector('{$elementsMenu}').getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= window.innerHeight; })()", true);
+
+    $page->script("(() => { const menu = document.querySelector('{$elementsMenu}'); menu.scrollTop = menu.scrollHeight; })()");
 
     $page->assertScript("(() => { const rect = document.querySelector('{$resetButton}').getBoundingClientRect(); return window.scrollY === 0 && rect.top >= 0 && rect.bottom <= window.innerHeight; })()", true)
         ->assertNoJavaScriptErrors()
