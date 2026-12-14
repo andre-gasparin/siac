@@ -49,6 +49,7 @@ class ChartTemplateRequest extends FormRequest
             'options.x_density' => ['nullable', 'string', 'in:auto,low,medium,high'],
             'options.y_density' => ['nullable', 'string', 'in:auto,low,medium,high'],
             'options.show_x_time' => ['nullable', 'boolean'],
+            'options.fit_bars_to_axis' => ['nullable', 'boolean'],
             'axes' => ['nullable', 'array'],
             'axes.left' => ['nullable', 'array'],
             'axes.left.min' => ['nullable', 'numeric'],

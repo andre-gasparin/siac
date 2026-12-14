@@ -2,6 +2,10 @@
 import * as echarts from 'echarts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { computeAxisBounds, resolveAxisLabelDecimals } from './chartAxisBounds';
+import {
+    computeAdjustedBarLayout,
+    resolveFitBarsToAxis,
+} from './chartBarLayout';
 import { buildLimitVisualMapPieces } from './chartVisualMap';
 
 export type ChartAxisPosition = 'left' | 'right' | 'right2';
@@ -24,6 +28,7 @@ export interface ChartDisplayOptions {
     xDensity?: ChartDensity;
     yDensity?: ChartDensity;
     showXTime?: boolean;
+    fitBarsToAxis?: boolean | null;
     title?: string;
 }
 
@@ -64,6 +69,7 @@ const chartElement = ref<HTMLDivElement | null>(null);
 let chart: echarts.ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let themeObserver: MutationObserver | null = null;
+let lastObservedWidth = 0;
 
 function isDarkTheme(): boolean {
     if (typeof document === 'undefined') {
@@ -322,6 +328,23 @@ function renderChart() {
     const useRedReferenceLimits = seriesWithVisibleLimits.length <= 1;
 
     const visualMaps: echarts.VisualMapComponentOption[] = [];
+    const hasRight = axisMap.has('right');
+    const hasRight2 = axisMap.has('right2');
+    const gridLeft = 72;
+    const gridRight = hasRight2 ? 156 : hasRight ? 78 : 26;
+    const containerWidth = chartElement.value.clientWidth || 720;
+    lastObservedWidth = Math.round(containerWidth);
+
+    const fitBarsActive = resolveFitBarsToAxis(
+        props.series,
+        props.display?.fitBarsToAxis,
+    );
+    const adjustedBarLayout = fitBarsActive
+        ? computeAdjustedBarLayout(
+              props.series,
+              Math.max(containerWidth - gridLeft - gridRight, 120),
+          )
+        : null;
 
     const renderedSeries = props.series.map((series, seriesIndex) => {
         const key = normalizeAxis(series.axis_position);
@@ -487,14 +510,16 @@ function renderChart() {
             baseSeries.symbol = 'circle';
             baseSeries.symbolSize = 7;
         } else if (isBar) {
-            baseSeries.barMaxWidth = 18;
+            if (adjustedBarLayout) {
+                baseSeries.barWidth = adjustedBarLayout.barWidth;
+            } else {
+                baseSeries.barMaxWidth = 18;
+            }
         }
 
         return baseSeries;
     });
 
-    const hasRight = axisMap.has('right');
-    const hasRight2 = axisMap.has('right2');
     const hasTitle = Boolean(props.display?.title?.trim());
 
     const option: echarts.EChartsOption = {
@@ -620,13 +645,14 @@ function renderChart() {
               }
             : { show: false },
         grid: {
-            left: 72,
-            right: hasRight2 ? 156 : hasRight ? 78 : 26,
+            left: gridLeft,
+            right: gridRight,
             top: hasTitle ? 42 : 20,
             bottom: showLegend ? (showXTime ? 76 : 64) : showXTime ? 46 : 34,
         },
         xAxis: {
             type: 'time',
+            boundaryGap: adjustedBarLayout?.boundaryGap,
             splitNumber: xSplitNumber,
             axisLine: { lineStyle: { color: dark ? '#4d657c' : '#bfccd6' } },
             axisLabel: {
@@ -662,7 +688,23 @@ watch(() => [props.series, props.axes, props.display], renderChart, {
 
 onMounted(() => {
     renderChart();
-    resizeObserver = new ResizeObserver(() => chart?.resize());
+    resizeObserver = new ResizeObserver((entries) => {
+        const nextWidth = Math.round(
+            entries[0]?.contentRect.width ??
+                chartElement.value?.clientWidth ??
+                0,
+        );
+        chart?.resize();
+
+        if (
+            nextWidth > 0 &&
+            Math.abs(nextWidth - lastObservedWidth) >= 24 &&
+            resolveFitBarsToAxis(props.series, props.display?.fitBarsToAxis)
+        ) {
+            lastObservedWidth = nextWidth;
+            renderChart();
+        }
+    });
 
     if (chartElement.value) {
         resizeObserver.observe(chartElement.value);

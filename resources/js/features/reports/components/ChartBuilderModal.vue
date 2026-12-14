@@ -16,6 +16,7 @@ import {
 } from '@/routes/reports/chart-templates';
 import { restore as restoreChartTemplateVersionRoute } from '@/routes/reports/chart-templates/versions';
 import { data as chartDataRoute } from '@/routes/reports/charts';
+import { shouldDefaultFitBarsToAxis } from '@/shared/components/charts/chartBarLayout';
 import type {
     ChartAxisPosition,
     ChartDensity,
@@ -99,6 +100,7 @@ const legend = ref(true);
 const xDensity = ref<ChartDensity>('high');
 const yDensity = ref<ChartDensity>('high');
 const showXTime = ref(false);
+const fitBarsToAxisOverride = ref<boolean | null>(null);
 
 // Favorite origin & dirty tracking
 const originFavoriteId = ref<number | null>(null);
@@ -183,6 +185,7 @@ const currentSettingsKey = computed(() =>
         xDensity: xDensity.value,
         yDensity: yDensity.value,
         showXTime: showXTime.value,
+        fitBarsToAxis: fitBarsToAxisOverride.value,
     }),
 );
 
@@ -217,11 +220,48 @@ const serializedAxes = computed(() =>
     serializeAxesConfig(series.value, axes.value),
 );
 
+const hasBarSeries = computed(() =>
+    series.value.some((s) => s.chart_type === 'bar'),
+);
+
+const autoFitBarsToAxis = computed(() => {
+    if (!hasBarSeries.value) {
+        return false;
+    }
+
+    const dataByParam = new Map(
+        previewSeries.value.map((ps) => [ps.parameter_id, ps.data]),
+    );
+
+    return shouldDefaultFitBarsToAxis(
+        series.value.map((s) => ({
+            chart_type: s.chart_type,
+            data: dataByParam.get(s.parameter_id) ?? [],
+        })),
+    );
+});
+
+const effectiveFitBarsToAxis = computed(() => {
+    if (!hasBarSeries.value) {
+        return false;
+    }
+
+    return fitBarsToAxisOverride.value ?? autoFitBarsToAxis.value;
+});
+
+const fitBarsToAxisIsAuto = computed(
+    () =>
+        hasBarSeries.value &&
+        fitBarsToAxisOverride.value === null &&
+        autoFitBarsToAxis.value,
+);
+
 const displayOptions = computed<ChartDisplayOptions>(() => ({
     legend: legend.value,
     xDensity: xDensity.value,
     yDensity: yDensity.value,
     showXTime: showXTime.value,
+    fitBarsToAxis: fitBarsToAxisOverride.value,
     title: effectiveTitle.value,
 }));
 
@@ -506,6 +546,10 @@ function resetState() {
         xDensity.value = normalizeDensity(initial.display?.xDensity);
         yDensity.value = normalizeDensity(initial.display?.yDensity);
         showXTime.value = Boolean(initial.display?.showXTime);
+        fitBarsToAxisOverride.value =
+            typeof initial.display?.fitBarsToAxis === 'boolean'
+                ? initial.display.fitBarsToAxis
+                : null;
 
         const usedColors: string[] = [];
         series.value = (initial.series ?? [])
@@ -575,6 +619,7 @@ function resetState() {
     xDensity.value = 'high';
     yDensity.value = 'high';
     showXTime.value = false;
+    fitBarsToAxisOverride.value = null;
     series.value = [];
 }
 
@@ -634,6 +679,7 @@ function handleSelectSingleSeries(param: ReportParameter) {
             xDensity.value = 'high';
             yDensity.value = 'high';
             showXTime.value = false;
+            fitBarsToAxisOverride.value = null;
         },
         { confirmSingleFromMultiple: true, targetParameter: param },
     );
@@ -664,6 +710,7 @@ function handleClearSelection() {
         series.value = [];
         originFavoriteId.value = null;
         originBaseline.value = null;
+        fitBarsToAxisOverride.value = null;
         expandedSeriesIds.value = new Set();
         showToast(
             'Seleção limpa. Você pode abrir outro favorito ou selecionar novas séries.',
@@ -839,6 +886,10 @@ function buildFavoriteBaseline(template: ChartFavoriteTemplate): string {
         xDensity: normalizeDensity(opts.x_density),
         yDensity: normalizeDensity(opts.y_density),
         showXTime: Boolean(opts.show_x_time),
+        fitBarsToAxis:
+            typeof opts.fit_bars_to_axis === 'boolean'
+                ? opts.fit_bars_to_axis
+                : null,
     });
 }
 
@@ -903,6 +954,10 @@ function applyFavorite(template: ChartFavoriteTemplate) {
     xDensity.value = normalizeDensity(opts.x_density);
     yDensity.value = normalizeDensity(opts.y_density);
     showXTime.value = Boolean(opts.show_x_time);
+    fitBarsToAxisOverride.value =
+        typeof opts.fit_bars_to_axis === 'boolean'
+            ? opts.fit_bars_to_axis
+            : null;
 
     originFavoriteId.value = template.id;
     originBaseline.value = currentSettingsKey.value;
@@ -930,6 +985,7 @@ function buildFavoritePayload(name: string, includeExpectedVersion = false) {
             x_density: xDensity.value,
             y_density: yDensity.value,
             show_x_time: showXTime.value,
+            fit_bars_to_axis: fitBarsToAxisOverride.value,
         },
         axes: serializedAxes.value,
         series: series.value.map(serializeSeriesItem),
@@ -1244,6 +1300,7 @@ function handleInsertChart() {
             xDensity: xDensity.value,
             yDensity: yDensity.value,
             showXTime: showXTime.value,
+            fitBarsToAxis: fitBarsToAxisOverride.value,
         },
         series: series.value.map(serializeSeriesItem),
     });
@@ -1403,6 +1460,8 @@ onBeforeUnmount(() => {
                     :x-density="xDensity"
                     :y-density="yDensity"
                     :show-x-time="showXTime"
+                    :fit-bars-to-axis="effectiveFitBarsToAxis"
+                    :fit-bars-to-axis-auto="fitBarsToAxisIsAuto"
                     :expanded-ids="expandedSeriesIds"
                     @update:active-tab="inspectorTab = $event"
                     @toggle-expand="handleToggleExpand"
@@ -1415,6 +1474,7 @@ onBeforeUnmount(() => {
                     @update:x-density="xDensity = $event"
                     @update:y-density="yDensity = $event"
                     @update:show-x-time="showXTime = $event"
+                    @update:fit-bars-to-axis="fitBarsToAxisOverride = $event"
                 />
             </div>
 

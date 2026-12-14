@@ -244,6 +244,18 @@ test('component data endpoint includes system and parameter context for chart se
         ],
     ]);
 
+    $measuredAt = Carbon::now()->subDay()->setTime(2, 0, 0);
+
+    ParameterValue::create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $system->id,
+        'parameter_id' => $parameter->id,
+        'measured_at' => $measuredAt,
+        'measured_date' => $measuredAt->toDateString(),
+        'value' => 5.8,
+        'source_type' => 'manual',
+    ]);
+
     $response = $this->actingAs($this->user)
         ->getJson(route('dashboards.components.data', [
             'current_team' => $this->team->slug,
@@ -258,7 +270,10 @@ test('component data endpoint includes system and parameter context for chart se
         ->assertJsonPath(
             'series.0.parameter_display_name',
             'Linha de Mistura - Sílica',
-        );
+        )
+        ->assertJsonPath('series.0.data.0.timestamp', $measuredAt->format('Y-m-d\TH:i:s'))
+        ->assertJsonPath('series.0.data.0.formatted_time', $measuredAt->format('d/m H:i'))
+        ->assertJsonPath('series.0.data.0.value', 5.8);
 });
 
 test('chart data ignores malformed persisted series settings', function (mixed $seriesSettings) {

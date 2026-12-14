@@ -940,3 +940,32 @@ test('editor rejects documents containing invalid text nodes', function (mixed $
     'null text' => [null],
     'empty text' => [''],
 ]);
+
+test('report chart data serializes measured_at as local wall-clock timestamp without timezone offset', function () {
+    ParameterValue::query()->create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $this->system->id,
+        'parameter_id' => $this->parameter->id,
+        'measured_at' => '2026-12-07 02:00:00',
+        'measured_date' => '2026-12-07',
+        'value' => 5.8,
+        'source_type' => 'manual',
+    ]);
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.charts.data', $this->team), [
+            'start_date' => '2026-12-06',
+            'end_date' => '2026-12-07',
+            'series' => [[
+                'parameter_id' => $this->parameter->id,
+                'chart_type' => 'line',
+                'color' => '#2563EB',
+                'stroke_width' => 2,
+                'axis_position' => 'left',
+            ]],
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('series.0.data.0.timestamp', '2026-12-07T02:00:00')
+        ->assertJsonPath('series.0.data.0.formatted_time', '07/12 02:00')
+        ->assertJsonPath('series.0.data.0.value', 5.8);
+});

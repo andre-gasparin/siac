@@ -25,6 +25,8 @@ const props = defineProps<{
     xDensity: ChartDensity;
     yDensity: ChartDensity;
     showXTime: boolean;
+    fitBarsToAxis: boolean;
+    fitBarsToAxisAuto: boolean;
     expandedIds: Set<number>;
 }>();
 
@@ -44,6 +46,7 @@ const emit = defineEmits<{
     'update:xDensity': [value: ChartDensity];
     'update:yDensity': [value: ChartDensity];
     'update:showXTime': [value: boolean];
+    'update:fitBarsToAxis': [value: boolean];
 }>();
 
 const showAxisHelp = ref(false);
@@ -61,6 +64,10 @@ const allCollapsed = computed(
 
 const hasY3 = computed(() =>
     props.series.some((s) => s.axis_position === 'right2'),
+);
+
+const hasBarSeries = computed(() =>
+    props.series.some((s) => s.chart_type === 'bar'),
 );
 
 const densityOptions: Array<{ value: ChartDensity; label: string }> = [
@@ -995,6 +1002,47 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                             @change="
                                 emit(
                                     'update:showXTime',
+                                    ($event.target as HTMLInputElement).checked,
+                                )
+                            "
+                        />
+                    </label>
+
+                    <label
+                        class="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-3"
+                        :class="
+                            hasBarSeries
+                                ? 'cursor-pointer'
+                                : 'cursor-not-allowed opacity-60'
+                        "
+                    >
+                        <div>
+                            <strong class="block text-[11px] font-bold">
+                                Ajustar ao eixo
+                                <span
+                                    v-if="fitBarsToAxisAuto"
+                                    class="ml-1 font-normal text-sky-700 dark:text-sky-300"
+                                >
+                                    (automático)
+                                </span>
+                            </strong>
+                            <small class="text-[10px] text-muted-foreground">
+                                {{
+                                    hasBarSeries
+                                        ? 'Ajusta a largura das barras à escala de datas (útil para coletas com mesmo horário).'
+                                        : 'Disponível quando houver série em barra.'
+                                }}
+                            </small>
+                        </div>
+                        <input
+                            type="checkbox"
+                            data-test="toggle-fit-bars-to-axis"
+                            :checked="fitBarsToAxis"
+                            :disabled="!hasBarSeries"
+                            class="size-4 accent-sky-700 disabled:cursor-not-allowed"
+                            @change="
+                                emit(
+                                    'update:fitBarsToAxis',
                                     ($event.target as HTMLInputElement).checked,
                                 )
                             "

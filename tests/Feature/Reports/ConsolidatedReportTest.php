@@ -251,6 +251,8 @@ test('system data and seven day charts are scoped to the report company', functi
         ->assertJsonPath('series.0.chart_type', 'bar')
         ->assertJsonPath('series.0.min_val', 0)
         ->assertJsonPath('series.0.max_val', 5)
+        ->assertJsonPath('series.0.data.0.timestamp', '2026-08-04T07:00:00')
+        ->assertJsonPath('series.0.data.0.formatted_time', '04/08/2026 07:00')
         ->assertJsonPath('series.0.data.0.value', 4.17);
 });
 

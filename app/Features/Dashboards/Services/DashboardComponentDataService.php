@@ -147,7 +147,7 @@ class DashboardComponentDataService
                 'max_val' => isset($series['max_val']) ? (float) $series['max_val'] : null,
                 'unit' => $parameter instanceof Parameter ? $parameter->unit : null,
                 'data' => $values->map(fn (ParameterValue $value): array => [
-                    'timestamp' => $value->measured_at->toIso8601String(),
+                    'timestamp' => $value->measured_at->format('Y-m-d\TH:i:s'),
                     'formatted_time' => $value->measured_at->format('d/m H:i'),
                     'value' => $value->value,
                 ]),

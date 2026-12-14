@@ -147,6 +147,7 @@ export interface ChartFavoriteTemplateOptions {
     x_density?: ChartDensity;
     y_density?: ChartDensity;
     show_x_time?: boolean;
+    fit_bars_to_axis?: boolean | null;
 }
 
 export interface ChartFavoriteTemplate {

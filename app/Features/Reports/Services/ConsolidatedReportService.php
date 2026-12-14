@@ -1002,7 +1002,7 @@ class ConsolidatedReportService
             ->orderBy('measured_at')
             ->get(['measured_at', 'value'])
             ->map(fn (ParameterValue $value): array => [
-                'timestamp' => $value->measured_at->toIso8601String(),
+                'timestamp' => $value->measured_at->format('Y-m-d\TH:i:s'),
                 'formatted_time' => $value->measured_at->format('d/m/Y H:i'),
                 'value' => (float) $value->value,
             ])->all();
@@ -1179,7 +1179,7 @@ class ConsolidatedReportService
                     'show_limits' => $showLimits,
                     'smooth' => array_key_exists('smooth', $config) ? (bool) $config['smooth'] : (($config['chart_type'] ?? 'line') === 'line'),
                     'data' => $values->get($parameter->id, collect())->map(fn (ParameterValue $value): array => [
-                        'timestamp' => $value->measured_at->toIso8601String(),
+                        'timestamp' => $value->measured_at->format('Y-m-d\TH:i:s'),
                         'formatted_time' => $value->measured_at->format('d/m H:i'),
                         'value' => $value->value,
                     ])->values()->all(),

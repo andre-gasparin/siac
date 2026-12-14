@@ -195,6 +195,7 @@ test('user can store a new favorite chart template with three axes and points ty
             'x_density' => 'high',
             'y_density' => 'high',
             'show_x_time' => true,
+            'fit_bars_to_axis' => true,
         ],
         'axes' => [
             'left' => ['min' => 5.0, 'max' => 10.0],
@@ -248,6 +249,7 @@ test('user can store a new favorite chart template with three axes and points ty
         ->assertJsonPath('name', 'Novo Gráfico Favorito')
         ->assertJsonPath('is_favorite', true)
         ->assertJsonPath('version', 1)
+        ->assertJsonPath('options.fit_bars_to_axis', true)
         ->assertJsonPath('axes.left.min', 5)
         ->assertJsonPath('axes.left.max', 10)
         ->assertJsonPath('axes.right.min', 0)

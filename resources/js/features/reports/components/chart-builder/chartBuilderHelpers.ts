@@ -316,6 +316,7 @@ export function buildFavoriteSettingsKey(params: {
     xDensity: ChartDensity;
     yDensity: ChartDensity;
     showXTime: boolean;
+    fitBarsToAxis?: boolean | null;
 }): string {
     return JSON.stringify({
         series: params.series.map((s) => ({
@@ -348,6 +349,10 @@ export function buildFavoriteSettingsKey(params: {
         xDensity: params.xDensity,
         yDensity: params.yDensity,
         showXTime: params.showXTime,
+        fitBarsToAxis:
+            typeof params.fitBarsToAxis === 'boolean'
+                ? params.fitBarsToAxis
+                : null,
     });
 }
 
