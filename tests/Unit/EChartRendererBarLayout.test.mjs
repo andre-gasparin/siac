@@ -24,7 +24,7 @@ function loadTsModule(relativePath) {
 }
 
 const {
-    computeAdjustedBarLayout,
+    buildCategoryAxisModel,
     resolveFitBarsToAxis,
     shouldDefaultFitBarsToAxis,
 } = loadTsModule('resources/js/shared/components/charts/chartBarLayout.ts');
@@ -50,9 +50,9 @@ test('shouldDefaultFitBarsToAxis activates when all bar points share the same HH
         {
             chart_type: 'bar',
             data: [
-                { timestamp: '2026-11-25T08:00:00-03:00', value: 0.5 },
-                { timestamp: '2026-11-26T08:00:00-03:00', value: 0.42 },
-                { timestamp: '2026-11-27T08:00:00-03:00', value: 0.48 },
+                { timestamp: '2026-12-12T08:00:00-03:00', value: 4.0 },
+                { timestamp: '2026-12-13T08:00:00-03:00', value: 6.0 },
+                { timestamp: '2026-12-14T08:00:00-03:00', value: 5.0 },
             ],
         },
     ];
@@ -110,19 +110,21 @@ test('shouldDefaultFitBarsToAxis stays off for varied intra-day times and contin
     assert.equal(shouldDefaultFitBarsToAxis(hourlyOn), false);
 });
 
-test('shouldDefaultFitBarsToAxis stays off when there are no bar series', () => {
+test('shouldDefaultFitBarsToAxis stays off by default for line series, while manual override enables category mode', () => {
     const lineOnly = [
         {
             chart_type: 'line',
             data: [
-                { timestamp: '2026-11-25T00:00:00-03:00', value: 0.5 },
-                { timestamp: '2026-11-26T00:00:00-03:00', value: 0.42 },
+                { timestamp: '2026-12-12T08:00:00-03:00', value: 4.0 },
+                { timestamp: '2026-12-13T08:00:00-03:00', value: 6.0 },
             ],
         },
     ];
 
     assert.equal(shouldDefaultFitBarsToAxis(lineOnly), false);
-    assert.equal(resolveFitBarsToAxis(lineOnly, true), false);
+    assert.equal(resolveFitBarsToAxis(lineOnly, null), false);
+    assert.equal(resolveFitBarsToAxis(lineOnly, true), true);
+    assert.equal(resolveFitBarsToAxis([], true), false);
 });
 
 test('resolveFitBarsToAxis honors explicit overrides over auto detection', () => {
@@ -154,77 +156,75 @@ test('resolveFitBarsToAxis honors explicit overrides over auto detection', () =>
     assert.equal(resolveFitBarsToAxis(variedBars, true), true);
 });
 
-test('computeAdjustedBarLayout computes wide readable bars for daily duplicates and scales down for multiple series', () => {
-    const singleDailySeries = [
-        {
-            chart_type: 'bar',
-            data: Array.from({ length: 16 }, (_, day) => {
-                const iso = new Date(
-                    Date.UTC(2026, 10, 25 + day, 3, 0, 0),
-                ).toISOString();
-
-                return [
-                    { timestamp: iso, value: 0.5 },
-                    { timestamp: iso, value: 0.52 },
-                ];
-            }).flat(),
-        },
-    ];
-
-    const singleLayout = computeAdjustedBarLayout(singleDailySeries, 750);
-
-    assert.ok(singleLayout.barWidth >= 24 && singleLayout.barWidth <= 36);
-    assert.ok(Array.isArray(singleLayout.boundaryGap));
-    assert.match(singleLayout.boundaryGap[0], /^\d+%$/);
-    assert.equal(singleLayout.boundaryGap[0], singleLayout.boundaryGap[1]);
-
-    const twoBarSeries = [
-        singleDailySeries[0],
-        {
-            chart_type: 'bar',
-            data: singleDailySeries[0].data,
-        },
-    ];
-
-    const multiLayout = computeAdjustedBarLayout(twoBarSeries, 750);
-
-    assert.ok(multiLayout.barWidth < singleLayout.barWidth);
-    assert.ok(multiLayout.barWidth >= 10);
-});
-
-test('computeAdjustedBarLayout omits boundaryGap on single timestamp and clamps extreme widths', () => {
-    const singlePoint = [
-        {
-            chart_type: 'bar',
-            data: [{ timestamp: '2026-11-25T00:00:00-03:00', value: 0.5 }],
-        },
-    ];
-
-    const singleLayout = computeAdjustedBarLayout(singlePoint, 750);
-    assert.equal(singleLayout.boundaryGap, undefined);
-    assert.ok(singleLayout.barWidth >= 8 && singleLayout.barWidth <= 36);
-
-    const twoDays = [
+test('buildCategoryAxisModel produces exactly 3 categories with interval 0 for 3 daily readings', () => {
+    const threeDays = [
         {
             chart_type: 'bar',
             data: [
-                { timestamp: '2026-11-25T00:00:00-03:00', value: 0.5 },
-                { timestamp: '2026-11-26T00:00:00-03:00', value: 0.6 },
+                { timestamp: '2026-12-12T08:00:00-03:00', value: 4.0 },
+                { timestamp: '2026-12-13T08:00:00-03:00', value: 6.0 },
+                { timestamp: '2026-12-14T08:00:00-03:00', value: 5.0 },
             ],
         },
     ];
-    assert.equal(computeAdjustedBarLayout(twoDays, 900).barWidth, 42);
 
-    const denseDays = [
+    const model = buildCategoryAxisModel(threeDays, 'high');
+
+    assert.equal(model.categories.length, 3);
+    assert.equal(model.timestamps.length, 3);
+    assert.equal(model.axisLabelInterval, 0);
+    assert.deepEqual(model.categories, [
+        '2026-12-12T11:00:00.000Z',
+        '2026-12-13T11:00:00.000Z',
+        '2026-12-14T11:00:00.000Z',
+    ]);
+});
+
+test('buildCategoryAxisModel deduplicates repeated timestamps, sorts union across series, and scales interval by xDensity', () => {
+    const multiSeries = [
         {
             chart_type: 'bar',
-            data: Array.from({ length: 180 }, (_, day) => ({
+            data: [
+                { timestamp: '2026-11-27T00:00:00-03:00', value: 0.48 },
+                { timestamp: '2026-11-25T00:00:00-03:00', value: 0.5 },
+                { timestamp: '2026-11-25T00:00:00-03:00', value: 0.55 },
+            ],
+        },
+        {
+            chart_type: 'line',
+            data: [
+                { timestamp: '2026-11-26T00:00:00-03:00', value: 0.42 },
+                { timestamp: '2026-11-27T00:00:00-03:00', value: 0.49 },
+            ],
+        },
+    ];
+
+    const unionModel = buildCategoryAxisModel(multiSeries, 'high');
+    assert.equal(unionModel.categories.length, 3);
+    assert.deepEqual(unionModel.categories, [
+        '2026-11-25T03:00:00.000Z',
+        '2026-11-26T03:00:00.000Z',
+        '2026-11-27T03:00:00.000Z',
+    ]);
+
+    const denseSeries = [
+        {
+            chart_type: 'bar',
+            data: Array.from({ length: 30 }, (_, day) => ({
                 timestamp: new Date(
-                    Date.UTC(2026, 0, 1 + day, 3, 0, 0),
+                    Date.UTC(2026, 10, 1 + day, 11, 0, 0),
                 ).toISOString(),
                 value: 0.5,
             })),
         },
     ];
-    assert.equal(computeAdjustedBarLayout(denseDays, 500).barWidth, 4);
+
+    assert.equal(
+        buildCategoryAxisModel(denseSeries, 'auto').axisLabelInterval,
+        'auto',
+    );
+    assert.ok(
+        buildCategoryAxisModel(denseSeries, 'low').axisLabelInterval >
+            buildCategoryAxisModel(denseSeries, 'high').axisLabelInterval,
+    );
 });

@@ -3,26 +3,23 @@ export interface BarLayoutSeriesInput {
     data: Array<{ timestamp: string; value?: number }>;
 }
 
-export interface AdjustedBarLayout {
-    barWidth: number;
-    boundaryGap?: [string, string];
+export type CategoryAxisDensity = 'auto' | 'low' | 'medium' | 'high';
+
+export interface CategoryAxisModel {
+    categories: string[];
+    timestamps: number[];
+    axisLabelInterval: number | 'auto';
 }
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const REFERENCE_PLOT_WIDTH = 720;
-const MIN_BAR_WIDTH = 4;
-const MAX_BAR_WIDTH = 42;
 const COLLAPSED_BAR_WIDTH_PX = 4;
 
 interface ParsedTimestamp {
     ms: number;
     dayKey: string;
     timeKey: string;
-}
-
-function clamp(value: number, min: number, max: number): number {
-    return Math.min(max, Math.max(min, value));
 }
 
 function median(sortedValues: number[]): number {
@@ -93,24 +90,10 @@ function computeMedianIntraDaySpan(points: ParsedTimestamp[]): number {
     return median(spans);
 }
 
-function collectDayRepresentativeTimes(points: ParsedTimestamp[]): number[] {
-    const byDay = new Map<string, number>();
-
-    for (const point of points) {
-        const current = byDay.get(point.dayKey);
-
-        if (current === undefined || point.ms < current) {
-            byDay.set(point.dayKey, point.ms);
-        }
-    }
-
-    return Array.from(byDay.values()).sort((a, b) => a - b);
-}
-
 /**
- * Determines whether bar series should have "Ajustar ao eixo" enabled by default.
- * Activates automatically for duplicate timestamps, identical time-of-day across days,
- * or multi-day bar series whose minimum spacing collapses ECharts' automatic bar width.
+ * Determines whether "Ajustar ao eixo" (category xAxis) should be enabled by default.
+ * Activates automatically for bar series with duplicate timestamps, identical HH:mm
+ * across multiple days, or multi-day clustered timestamps that collapse time-axis bars.
  */
 export function shouldDefaultFitBarsToAxis(
     series: BarLayoutSeriesInput[],
@@ -194,9 +177,7 @@ export function resolveFitBarsToAxis(
     series: BarLayoutSeriesInput[],
     explicitPreference?: boolean | null,
 ): boolean {
-    const hasBarSeries = series.some((s) => s.chart_type === 'bar');
-
-    if (!hasBarSeries) {
+    if (series.length === 0) {
         return false;
     }
 
@@ -207,97 +188,51 @@ export function resolveFitBarsToAxis(
     return shouldDefaultFitBarsToAxis(series);
 }
 
-export function computeAdjustedBarLayout(
+/**
+ * Builds a unified chronological category xAxis model from all series timestamps.
+ * Each unique timestamp becomes one category slot (no intermediate empty hour ticks).
+ */
+export function buildCategoryAxisModel(
     series: BarLayoutSeriesInput[],
-    plotWidth: number,
-): AdjustedBarLayout {
-    const safePlotWidth = Math.max(
-        Number.isFinite(plotWidth) ? plotWidth : REFERENCE_PLOT_WIDTH,
-        120,
-    );
-    const barSeries = series.filter(
-        (s) => s.chart_type === 'bar' && s.data.length > 0,
-    );
-    const barSeriesCount = Math.max(barSeries.length, 1);
-
-    const allTimes: number[] = [];
+    xDensity: CategoryAxisDensity = 'high',
+): CategoryAxisModel {
+    const uniqueMs = new Set<number>();
 
     for (const item of series) {
         for (const pt of item.data) {
             const ms = new Date(pt.timestamp).getTime();
 
             if (Number.isFinite(ms)) {
-                allTimes.push(ms);
+                uniqueMs.add(ms);
             }
         }
     }
 
-    const barPoints = barSeries
-        .flatMap((s) => s.data.map((pt) => parseTimestamp(pt.timestamp)))
-        .filter((pt): pt is ParsedTimestamp => pt !== null)
-        .sort((a, b) => a.ms - b.ms);
+    const timestamps = Array.from(uniqueMs).sort((a, b) => a - b);
+    const categories = timestamps.map((ms) => new Date(ms).toISOString());
 
-    const globalMin = allTimes.length > 0 ? Math.min(...allTimes) : 0;
-    const globalMax = allTimes.length > 0 ? Math.max(...allTimes) : 0;
-    const totalSpan = globalMax - globalMin;
+    let axisLabelInterval: number | 'auto' = 'auto';
 
-    const uniqueBarTimes = Array.from(new Set(barPoints.map((pt) => pt.ms)));
-
-    if (totalSpan <= 0 || uniqueBarTimes.length <= 1) {
-        const singleBarWidth = clamp(
-            Math.round(Math.min(safePlotWidth * 0.12, 36) / barSeriesCount),
-            8,
-            36,
-        );
-
-        return {
-            barWidth: singleBarWidth,
-            boundaryGap: undefined,
+    if (xDensity !== 'auto' && categories.length > 0) {
+        const targetLabels: Record<
+            Exclude<CategoryAxisDensity, 'auto'>,
+            number
+        > = {
+            low: 4,
+            medium: 7,
+            high: 16,
         };
+        const target = targetLabels[xDensity] ?? 16;
+
+        axisLabelInterval =
+            categories.length <= target
+                ? 0
+                : Math.max(0, Math.ceil(categories.length / target) - 1);
     }
-
-    const positiveGaps = collectPositiveGaps(uniqueBarTimes).sort(
-        (a, b) => a - b,
-    );
-    let slotMs = positiveGaps.length > 0 ? median(positiveGaps) : totalSpan;
-
-    // When multiple points per day are tightly clustered around a single time-of-day,
-    // use the day-level spacing so bars keep clean daily width.
-    if (
-        totalSpan >= 2 * DAY_MS &&
-        computeMedianIntraDaySpan(barPoints) <= 2 * HOUR_MS
-    ) {
-        const dayTimes = collectDayRepresentativeTimes(barPoints);
-        const dayGaps = collectPositiveGaps(dayTimes).sort((a, b) => a - b);
-
-        if (dayGaps.length > 0) {
-            slotMs = Math.max(slotMs, median(dayGaps));
-        }
-    }
-
-    const slotPx = (slotMs / totalSpan) * safePlotWidth;
-    const fillRatio = barSeriesCount === 1 ? 0.62 : 0.68;
-    const gapFactor = barSeriesCount > 1 ? 0.15 : 0;
-    const rawBarWidth =
-        (slotPx * fillRatio) /
-        (barSeriesCount + (barSeriesCount - 1) * gapFactor);
-    const barWidth = clamp(
-        Math.round(rawBarWidth),
-        MIN_BAR_WIDTH,
-        MAX_BAR_WIDTH,
-    );
-
-    const groupWidth =
-        barWidth * barSeriesCount +
-        (barSeriesCount - 1) * Math.max(barWidth * 0.15, 2);
-    const padPct = clamp(
-        Math.ceil(((groupWidth * 0.65) / safePlotWidth) * 100),
-        3,
-        10,
-    );
 
     return {
-        barWidth,
-        boundaryGap: [`${padPct}%`, `${padPct}%`],
+        categories,
+        timestamps,
+        axisLabelInterval,
     };
 }

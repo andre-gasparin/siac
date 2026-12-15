@@ -220,12 +220,10 @@ const serializedAxes = computed(() =>
     serializeAxesConfig(series.value, axes.value),
 );
 
-const hasBarSeries = computed(() =>
-    series.value.some((s) => s.chart_type === 'bar'),
-);
+const hasAnySeries = computed(() => series.value.length > 0);
 
 const autoFitBarsToAxis = computed(() => {
-    if (!hasBarSeries.value) {
+    if (!hasAnySeries.value) {
         return false;
     }
 
@@ -242,7 +240,7 @@ const autoFitBarsToAxis = computed(() => {
 });
 
 const effectiveFitBarsToAxis = computed(() => {
-    if (!hasBarSeries.value) {
+    if (!hasAnySeries.value) {
         return false;
     }
 
@@ -251,7 +249,7 @@ const effectiveFitBarsToAxis = computed(() => {
 
 const fitBarsToAxisIsAuto = computed(
     () =>
-        hasBarSeries.value &&
+        hasAnySeries.value &&
         fitBarsToAxisOverride.value === null &&
         autoFitBarsToAxis.value,
 );

@@ -2,10 +2,7 @@
 import * as echarts from 'echarts';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { computeAxisBounds, resolveAxisLabelDecimals } from './chartAxisBounds';
-import {
-    computeAdjustedBarLayout,
-    resolveFitBarsToAxis,
-} from './chartBarLayout';
+import { buildCategoryAxisModel, resolveFitBarsToAxis } from './chartBarLayout';
 import { buildLimitVisualMapPieces } from './chartVisualMap';
 
 export type ChartAxisPosition = 'left' | 'right' | 'right2';
@@ -69,7 +66,6 @@ const chartElement = ref<HTMLDivElement | null>(null);
 let chart: echarts.ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let themeObserver: MutationObserver | null = null;
-let lastObservedWidth = 0;
 
 function isDarkTheme(): boolean {
     if (typeof document === 'undefined') {
@@ -332,19 +328,18 @@ function renderChart() {
     const hasRight2 = axisMap.has('right2');
     const gridLeft = 72;
     const gridRight = hasRight2 ? 156 : hasRight ? 78 : 26;
-    const containerWidth = chartElement.value.clientWidth || 720;
-    lastObservedWidth = Math.round(containerWidth);
 
-    const fitBarsActive = resolveFitBarsToAxis(
+    const useCategoryAxis = resolveFitBarsToAxis(
         props.series,
         props.display?.fitBarsToAxis,
     );
-    const adjustedBarLayout = fitBarsActive
-        ? computeAdjustedBarLayout(
-              props.series,
-              Math.max(containerWidth - gridLeft - gridRight, 120),
-          )
+    const rawCategoryModel = useCategoryAxis
+        ? buildCategoryAxisModel(props.series, xDensity)
         : null;
+    const categoryModel =
+        rawCategoryModel && rawCategoryModel.categories.length > 0
+            ? rawCategoryModel
+            : null;
 
     const renderedSeries = props.series.map((series, seriesIndex) => {
         const key = normalizeAxis(series.axis_position);
@@ -442,21 +437,56 @@ function renderChart() {
             }
         }
 
-        const dataPoints = series.data.map((point) => {
-            const isOutOfBounds =
-                (limits.min !== null && point.value < limits.min) ||
-                (limits.max !== null && point.value > limits.max);
+        const dataPoints = categoryModel
+            ? (() => {
+                  const valuesByMs = new Map<number, number>();
 
-            if ((isBar || isPoints) && isOutOfBounds) {
-                return {
-                    value: [point.timestamp, point.value],
-                    itemStyle: { color: alertRed },
-                    ...(isPoints ? { symbolSize: 8 } : {}),
-                };
-            }
+                  for (const point of series.data) {
+                      const ms = new Date(point.timestamp).getTime();
 
-            return [point.timestamp, point.value];
-        });
+                      if (Number.isFinite(ms)) {
+                          valuesByMs.set(ms, point.value);
+                      }
+                  }
+
+                  return categoryModel.timestamps.map((ms, idx) => {
+                      const val = valuesByMs.get(ms);
+
+                      if (val === undefined) {
+                          return null;
+                      }
+
+                      const categoryKey = categoryModel.categories[idx];
+                      const isOutOfBounds =
+                          (limits.min !== null && val < limits.min) ||
+                          (limits.max !== null && val > limits.max);
+
+                      if ((isBar || isPoints) && isOutOfBounds) {
+                          return {
+                              value: [categoryKey, val],
+                              itemStyle: { color: alertRed },
+                              ...(isPoints ? { symbolSize: 8 } : {}),
+                          };
+                      }
+
+                      return [categoryKey, val];
+                  });
+              })()
+            : series.data.map((point) => {
+                  const isOutOfBounds =
+                      (limits.min !== null && point.value < limits.min) ||
+                      (limits.max !== null && point.value > limits.max);
+
+                  if ((isBar || isPoints) && isOutOfBounds) {
+                      return {
+                          value: [point.timestamp, point.value],
+                          itemStyle: { color: alertRed },
+                          ...(isPoints ? { symbolSize: 8 } : {}),
+                      };
+                  }
+
+                  return [point.timestamp, point.value];
+              });
 
         const baseSeries: Record<string, unknown> = {
             name: seriesDisplayName(series),
@@ -498,7 +528,7 @@ function renderChart() {
             baseSeries.symbolSize = 5;
             baseSeries.smooth = series.smooth !== false;
             baseSeries.smoothMonotone = 'x';
-            baseSeries.connectNulls = false;
+            baseSeries.connectNulls = Boolean(categoryModel);
             baseSeries.lineStyle = {
                 width: series.stroke_width ?? 2.5,
             };
@@ -510,8 +540,9 @@ function renderChart() {
             baseSeries.symbol = 'circle';
             baseSeries.symbolSize = 7;
         } else if (isBar) {
-            if (adjustedBarLayout) {
-                baseSeries.barWidth = adjustedBarLayout.barWidth;
+            if (categoryModel) {
+                baseSeries.barMaxWidth = 48;
+                baseSeries.barCategoryGap = '35%';
             } else {
                 baseSeries.barMaxWidth = 18;
             }
@@ -650,21 +681,44 @@ function renderChart() {
             top: hasTitle ? 42 : 20,
             bottom: showLegend ? (showXTime ? 76 : 64) : showXTime ? 46 : 34,
         },
-        xAxis: {
-            type: 'time',
-            boundaryGap: adjustedBarLayout?.boundaryGap,
-            splitNumber: xSplitNumber,
-            axisLine: { lineStyle: { color: dark ? '#4d657c' : '#bfccd6' } },
-            axisLabel: {
-                color: mutedColor,
-                fontSize: 10,
-                formatter: (value: number) => formatAxisDate(value, showXTime),
-            },
-            splitLine: {
-                show: true,
-                lineStyle: { color: dark ? '#223243' : '#f0f3f7' },
-            },
-        },
+        xAxis: categoryModel
+            ? {
+                  type: 'category',
+                  data: categoryModel.categories,
+                  boundaryGap: true,
+                  axisLine: {
+                      lineStyle: { color: dark ? '#4d657c' : '#bfccd6' },
+                  },
+                  axisLabel: {
+                      color: mutedColor,
+                      fontSize: 10,
+                      interval: categoryModel.axisLabelInterval,
+                      hideOverlap: true,
+                      formatter: (value: string) =>
+                          formatAxisDate(value, showXTime),
+                  },
+                  splitLine: {
+                      show: true,
+                      lineStyle: { color: dark ? '#223243' : '#f0f3f7' },
+                  },
+              }
+            : {
+                  type: 'time',
+                  splitNumber: xSplitNumber,
+                  axisLine: {
+                      lineStyle: { color: dark ? '#4d657c' : '#bfccd6' },
+                  },
+                  axisLabel: {
+                      color: mutedColor,
+                      fontSize: 10,
+                      formatter: (value: number) =>
+                          formatAxisDate(value, showXTime),
+                  },
+                  splitLine: {
+                      show: true,
+                      lineStyle: { color: dark ? '#223243' : '#f0f3f7' },
+                  },
+              },
         yAxis:
             yAxis.length > 0
                 ? yAxis
@@ -688,23 +742,7 @@ watch(() => [props.series, props.axes, props.display], renderChart, {
 
 onMounted(() => {
     renderChart();
-    resizeObserver = new ResizeObserver((entries) => {
-        const nextWidth = Math.round(
-            entries[0]?.contentRect.width ??
-                chartElement.value?.clientWidth ??
-                0,
-        );
-        chart?.resize();
-
-        if (
-            nextWidth > 0 &&
-            Math.abs(nextWidth - lastObservedWidth) >= 24 &&
-            resolveFitBarsToAxis(props.series, props.display?.fitBarsToAxis)
-        ) {
-            lastObservedWidth = nextWidth;
-            renderChart();
-        }
-    });
+    resizeObserver = new ResizeObserver(() => chart?.resize());
 
     if (chartElement.value) {
         resizeObserver.observe(chartElement.value);

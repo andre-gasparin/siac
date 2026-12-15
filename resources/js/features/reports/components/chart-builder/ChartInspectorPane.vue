@@ -7,6 +7,7 @@ import type {
     ChartSeries,
     ChartSeriesType,
 } from '@/shared/components/charts/EChartRenderer.vue';
+import { Switch } from '@/shared/components/ui/switch';
 import {
     CHART_PALETTE,
     formatAxisBoundInput,
@@ -66,9 +67,7 @@ const hasY3 = computed(() =>
     props.series.some((s) => s.axis_position === 'right2'),
 );
 
-const hasBarSeries = computed(() =>
-    props.series.some((s) => s.chart_type === 'bar'),
-);
+const hasSeries = computed(() => props.series.length > 0);
 
 const densityOptions: Array<{ value: ChartDensity; label: string }> = [
     { value: 'auto', label: 'Automática' },
@@ -491,30 +490,33 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                         <!-- Linhas suavizadas -->
                         <label
                             v-if="item.chart_type === 'line'"
-                            class="flex cursor-pointer items-center gap-2 rounded-md bg-sky-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-foreground dark:bg-sky-950/30"
+                            class="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-sky-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-foreground dark:bg-sky-950/30"
                         >
-                            <input
-                                type="checkbox"
-                                :checked="item.smooth !== false"
-                                class="size-3.5 accent-sky-700"
-                                @change="
-                                    emit('update-series', item.parameter_id, {
-                                        smooth: (
-                                            $event.target as HTMLInputElement
-                                        ).checked,
-                                    })
-                                "
-                            />
                             <span>Linhas suavizadas</span>
-                            <span
-                                class="ml-auto rounded bg-muted px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground"
-                            >
-                                {{
-                                    item.smooth !== false
-                                        ? 'Padrão'
-                                        : 'Desativado'
-                                }}
-                            </span>
+                            <div class="flex items-center gap-2">
+                                <span
+                                    class="rounded bg-muted px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground"
+                                >
+                                    {{
+                                        item.smooth !== false
+                                            ? 'Padrão'
+                                            : 'Desativado'
+                                    }}
+                                </span>
+                                <Switch
+                                    size="sm"
+                                    :checked="item.smooth !== false"
+                                    @update:checked="
+                                        emit(
+                                            'update-series',
+                                            item.parameter_id,
+                                            {
+                                                smooth: $event,
+                                            },
+                                        )
+                                    "
+                                />
+                            </div>
                         </label>
 
                         <!-- Paleta de 8 cores -->
@@ -659,46 +661,40 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                         >
                             <label
                                 v-if="item.chart_type === 'line'"
-                                class="flex min-h-[30px] cursor-pointer items-center gap-2 py-1.5 text-[11px] font-semibold text-foreground"
+                                class="flex min-h-[30px] cursor-pointer items-center justify-between gap-2 py-1.5 text-[11px] font-semibold text-foreground"
                             >
-                                <input
-                                    type="checkbox"
+                                <span>Exibir pontos</span>
+                                <Switch
+                                    size="sm"
                                     :checked="item.show_points !== false"
-                                    class="size-3.5 accent-sky-700"
-                                    @change="
+                                    @update:checked="
                                         emit(
                                             'update-series',
                                             item.parameter_id,
                                             {
-                                                show_points: (
-                                                    $event.target as HTMLInputElement
-                                                ).checked,
+                                                show_points: $event,
                                             },
                                         )
                                     "
                                 />
-                                Exibir pontos
                             </label>
                             <label
-                                class="flex min-h-[30px] cursor-pointer items-center gap-2 py-1.5 text-[11px] font-semibold text-foreground"
+                                class="flex min-h-[30px] cursor-pointer items-center justify-between gap-2 py-1.5 text-[11px] font-semibold text-foreground"
                             >
-                                <input
-                                    type="checkbox"
+                                <span>Exibir valores</span>
+                                <Switch
+                                    size="sm"
                                     :checked="Boolean(item.show_values)"
-                                    class="size-3.5 accent-sky-700"
-                                    @change="
+                                    @update:checked="
                                         emit(
                                             'update-series',
                                             item.parameter_id,
                                             {
-                                                show_values: (
-                                                    $event.target as HTMLInputElement
-                                                ).checked,
+                                                show_values: $event,
                                             },
                                         )
                                     "
                                 />
-                                Exibir valores
                             </label>
                             <p
                                 v-if="item.chart_type === 'points'"
@@ -725,26 +721,23 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                                         item.parameter_min !== null ||
                                         item.parameter_max !== null
                                     "
-                                    class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold"
+                                    class="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold"
                                 >
-                                    <input
-                                        type="checkbox"
+                                    <span>Exibir</span>
+                                    <Switch
+                                        size="sm"
                                         data-test="series-show-limits"
                                         :checked="Boolean(item.show_limits)"
-                                        class="size-3.5 accent-sky-700"
-                                        @change="
+                                        @update:checked="
                                             emit(
                                                 'update-series',
                                                 item.parameter_id,
                                                 {
-                                                    show_limits: (
-                                                        $event.target as HTMLInputElement
-                                                    ).checked,
+                                                    show_limits: $event,
                                                 },
                                             )
                                         "
                                     />
-                                    Exibir
                                 </label>
                                 <span
                                     v-else
@@ -940,17 +933,10 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                             Identifica cores, sistemas e séries.
                         </small>
                     </div>
-                    <input
-                        type="checkbox"
+                    <Switch
                         data-test="toggle-legend"
                         :checked="legend"
-                        class="size-4 accent-sky-700"
-                        @change="
-                            emit(
-                                'update:legend',
-                                ($event.target as HTMLInputElement).checked,
-                            )
-                        "
+                        @update:checked="emit('update:legend', $event)"
                     />
                 </label>
 
@@ -994,24 +980,17 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                                 Mostra HH:mm junto à data nas marcações do eixo.
                             </small>
                         </div>
-                        <input
-                            type="checkbox"
+                        <Switch
                             data-test="toggle-x-time"
                             :checked="showXTime"
-                            class="size-4 accent-sky-700"
-                            @change="
-                                emit(
-                                    'update:showXTime',
-                                    ($event.target as HTMLInputElement).checked,
-                                )
-                            "
+                            @update:checked="emit('update:showXTime', $event)"
                         />
                     </label>
 
                     <label
                         class="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-3"
                         :class="
-                            hasBarSeries
+                            hasSeries
                                 ? 'cursor-pointer'
                                 : 'cursor-not-allowed opacity-60'
                         "
@@ -1028,23 +1007,18 @@ function handleResetAxisClick(axis: ChartAxisPosition): void {
                             </strong>
                             <small class="text-[10px] text-muted-foreground">
                                 {{
-                                    hasBarSeries
-                                        ? 'Ajusta a largura das barras à escala de datas (útil para coletas com mesmo horário).'
-                                        : 'Disponível quando houver série em barra.'
+                                    hasSeries
+                                        ? 'Exibe apenas as datas/horários com medição no eixo X (modo categórico).'
+                                        : 'Selecione ao menos uma série para ajustar o eixo.'
                                 }}
                             </small>
                         </div>
-                        <input
-                            type="checkbox"
+                        <Switch
                             data-test="toggle-fit-bars-to-axis"
                             :checked="fitBarsToAxis"
-                            :disabled="!hasBarSeries"
-                            class="size-4 accent-sky-700 disabled:cursor-not-allowed"
-                            @change="
-                                emit(
-                                    'update:fitBarsToAxis',
-                                    ($event.target as HTMLInputElement).checked,
-                                )
+                            :disabled="!hasSeries"
+                            @update:checked="
+                                emit('update:fitBarsToAxis', $event)
                             "
                         />
                     </label>
