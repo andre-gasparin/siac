@@ -1,6 +1,6 @@
 export interface BarLayoutSeriesInput {
     chart_type: string;
-    data: Array<{ timestamp: string; value?: number }>;
+    data: Array<{ timestamp: string; value?: number | null }>;
 }
 
 export type CategoryAxisDensity = 'auto' | 'low' | 'medium' | 'high';
@@ -34,6 +34,14 @@ function median(sortedValues: number[]): number {
     }
 
     return (sortedValues[middle - 1] + sortedValues[middle]) / 2;
+}
+
+function hasNumericValue(value: unknown): boolean {
+    if (value === null || value === undefined || value === '') {
+        return false;
+    }
+
+    return Number.isFinite(Number(value));
 }
 
 function parseTimestamp(raw: string): ParsedTimestamp | null {
@@ -110,6 +118,7 @@ export function shouldDefaultFitBarsToAxis(
 
     for (const item of barSeries) {
         const parsed = item.data
+            .filter((pt) => pt.value === undefined || hasNumericValue(pt.value))
             .map((pt) => parseTimestamp(pt.timestamp))
             .filter((pt): pt is ParsedTimestamp => pt !== null)
             .sort((a, b) => a.ms - b.ms);
@@ -200,6 +209,10 @@ export function buildCategoryAxisModel(
 
     for (const item of series) {
         for (const pt of item.data) {
+            if (pt.value !== undefined && !hasNumericValue(pt.value)) {
+                continue;
+            }
+
             const ms = new Date(pt.timestamp).getTime();
 
             if (Number.isFinite(ms)) {

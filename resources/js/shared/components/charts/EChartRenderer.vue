@@ -437,15 +437,22 @@ function renderChart() {
             }
         }
 
+        const validPoints = series.data.filter(
+            (point) =>
+                point.value !== null &&
+                point.value !== undefined &&
+                Number.isFinite(Number(point.value)),
+        );
+
         const dataPoints = categoryModel
             ? (() => {
                   const valuesByMs = new Map<number, number>();
 
-                  for (const point of series.data) {
+                  for (const point of validPoints) {
                       const ms = new Date(point.timestamp).getTime();
 
                       if (Number.isFinite(ms)) {
-                          valuesByMs.set(ms, point.value);
+                          valuesByMs.set(ms, Number(point.value));
                       }
                   }
 
@@ -472,20 +479,21 @@ function renderChart() {
                       return [categoryKey, val];
                   });
               })()
-            : series.data.map((point) => {
+            : validPoints.map((point) => {
+                  const val = Number(point.value);
                   const isOutOfBounds =
-                      (limits.min !== null && point.value < limits.min) ||
-                      (limits.max !== null && point.value > limits.max);
+                      (limits.min !== null && val < limits.min) ||
+                      (limits.max !== null && val > limits.max);
 
                   if ((isBar || isPoints) && isOutOfBounds) {
                       return {
-                          value: [point.timestamp, point.value],
+                          value: [point.timestamp, val],
                           itemStyle: { color: alertRed },
                           ...(isPoints ? { symbolSize: 8 } : {}),
                       };
                   }
 
-                  return [point.timestamp, point.value];
+                  return [point.timestamp, val];
               });
 
         const baseSeries: Record<string, unknown> = {

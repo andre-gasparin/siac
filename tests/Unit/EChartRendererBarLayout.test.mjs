@@ -228,3 +228,24 @@ test('buildCategoryAxisModel deduplicates repeated timestamps, sorts union acros
             buildCategoryAxisModel(denseSeries, 'high').axisLabelInterval,
     );
 });
+
+test('buildCategoryAxisModel and shouldDefaultFitBarsToAxis ignore null value points', () => {
+    const seriesWithNulls = [
+        {
+            chart_type: 'bar',
+            data: [
+                { timestamp: '2026-12-01T08:00:00-03:00', value: 0.5 },
+                { timestamp: '2026-12-01T14:00:00-03:00', value: null },
+                { timestamp: '2026-12-02T08:00:00-03:00', value: 0.53 },
+                { timestamp: '2026-12-02T16:00:00-03:00', value: null },
+                { timestamp: '2026-12-03T08:00:00-03:00', value: 0.25 },
+            ],
+        },
+    ];
+
+    assert.equal(shouldDefaultFitBarsToAxis(seriesWithNulls), true);
+
+    const model = buildCategoryAxisModel(seriesWithNulls, 'high');
+    assert.equal(model.categories.length, 3);
+    assert.equal(model.axisLabelInterval, 0);
+});

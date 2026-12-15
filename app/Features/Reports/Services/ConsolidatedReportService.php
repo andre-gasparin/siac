@@ -998,6 +998,7 @@ class ConsolidatedReportService
             ->whereBelongsTo($team)
             ->whereBelongsTo($system, 'monitoredSystem')
             ->whereBelongsTo($parameter)
+            ->whereNotNull('value')
             ->whereBetween('measured_at', [$start, $end])
             ->orderBy('measured_at')
             ->get(['measured_at', 'value'])
@@ -1130,6 +1131,7 @@ class ConsolidatedReportService
         $values = ParameterValue::query()
             ->whereBelongsTo($team)
             ->whereIn('parameter_id', $validParameterIds)
+            ->whereNotNull('value')
             ->whereBetween('measured_at', [
                 Carbon::parse($startDate)->startOfDay(),
                 Carbon::parse($endDate)->endOfDay(),
