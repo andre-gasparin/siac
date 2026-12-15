@@ -765,6 +765,100 @@ test('new report inherits active recipients from previous report', function () {
     expect(ReportRecipient::query()->where('report_id', $report2->id)->where('email', 'diretor@innova.com')->exists())->toBeTrue();
 });
 
+test('administrator can list unique used recipient emails from other reports of the same team', function () {
+    $report1 = Report::query()->create([
+        'team_id' => $this->team->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Relatório 1',
+        'date_reference' => '2026-08-01',
+        'status' => 'draft',
+    ]);
+    $report2 = Report::query()->create([
+        'team_id' => $this->team->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Relatório 2',
+        'date_reference' => '2026-08-02',
+        'status' => 'draft',
+    ]);
+    $currentReport = Report::query()->create([
+        'team_id' => $this->team->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Relatório Atual',
+        'date_reference' => '2026-08-03',
+        'status' => 'draft',
+    ]);
+
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report1->id,
+        'name' => 'Maria Antiga',
+        'email' => 'maria@empresa.com',
+        'access_token' => 'token-maria-1',
+        'token_hash' => hash('sha256', 'token-maria-1'),
+    ]);
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report1->id,
+        'name' => 'João Silva',
+        'email' => 'joao@empresa.com',
+        'access_token' => 'token-joao-1',
+        'token_hash' => hash('sha256', 'token-joao-1'),
+    ]);
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report2->id,
+        'name' => 'Maria Atualizada',
+        'email' => 'maria@empresa.com',
+        'access_token' => 'token-maria-2',
+        'token_hash' => hash('sha256', 'token-maria-2'),
+    ]);
+    ReportRecipient::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $currentReport->id,
+        'name' => 'Apenas Atual',
+        'email' => 'apenas-atual@empresa.com',
+        'access_token' => 'token-atual-1',
+        'token_hash' => hash('sha256', 'token-atual-1'),
+    ]);
+
+    $otherTeam = Team::factory()->create();
+    $otherTeamReport = Report::query()->create([
+        'team_id' => $otherTeam->id,
+        'created_by' => $this->admin->id,
+        'title' => 'Outro Cliente',
+        'date_reference' => '2026-08-01',
+        'status' => 'draft',
+    ]);
+    ReportRecipient::query()->create([
+        'team_id' => $otherTeam->id,
+        'report_id' => $otherTeamReport->id,
+        'name' => 'Externo',
+        'email' => 'outro-cliente@externo.com',
+        'access_token' => 'token-externo-1',
+        'token_hash' => hash('sha256', 'token-externo-1'),
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->getJson(route('reports.recipients.used-emails', [$this->team, $currentReport]))
+        ->assertOk();
+
+    $emails = collect($response->json('emails'));
+
+    expect($emails)->toHaveCount(2)
+        ->and($emails->pluck('email')->all())->toBe(['joao@empresa.com', 'maria@empresa.com'])
+        ->and($emails->firstWhere('email', 'maria@empresa.com')['name'])->toBe('Maria Atualizada')
+        ->and($emails->firstWhere('email', 'maria@empresa.com')['reports_count'])->toBe(2)
+        ->and($emails->firstWhere('email', 'joao@empresa.com')['reports_count'])->toBe(1);
+});
+
+test('non-admin member cannot list used recipient emails', function () {
+    $report = createConsolidatedReport($this);
+
+    $this->actingAs($this->member)
+        ->getJson(route('reports.recipients.used-emails', [$this->team, $report]))
+        ->assertForbidden();
+});
+
 test('administrator can resend report individually to a specific recipient', function () {
     $report = createConsolidatedReport($this);
     $report->update(['status' => 'completed', 'finished_at' => now()]);

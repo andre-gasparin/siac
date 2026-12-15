@@ -18,6 +18,7 @@ import {
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import ReportAccessLogsPanel from '@/features/reports/components/ReportAccessLogsPanel.vue';
+import ReportUsedEmailsModal from '@/features/reports/components/ReportUsedEmailsModal.vue';
 import { formatDateBr } from '@/features/reports/reportMetrics';
 import type {
     ReportAccessLogEntry,
@@ -98,6 +99,7 @@ const accessRecipientFilter = ref<{
     email: string;
 } | null>(null);
 const showAddForm = ref(false);
+const showUsedEmailsModal = ref(false);
 const newEmail = ref('');
 const newName = ref('');
 const isAdding = ref(false);
@@ -111,12 +113,17 @@ watch(
     (isOpen) => {
         if (!isOpen) {
             accessRecipientFilter.value = null;
+            showUsedEmailsModal.value = false;
         }
     },
 );
 
 const activeRecipients = computed(() =>
     props.recipients.filter((r) => !r.revoked_at),
+);
+
+const activeRecipientEmails = computed(() =>
+    activeRecipients.value.map((r) => r.email),
 );
 
 const revokedRecipients = computed(() =>
@@ -518,6 +525,15 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                                 />
                                 <Plus v-else class="size-3.5" />
                                 <span>Adicionar</span>
+                            </button>
+                            <button
+                                type="button"
+                                data-test="open-used-emails-button"
+                                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition hover:bg-muted"
+                                @click="showUsedEmailsModal = true"
+                            >
+                                <Mail class="size-3.5" />
+                                <span>E-mails utilizados</span>
                             </button>
                         </form>
                         <p
@@ -1064,5 +1080,13 @@ function deliveryStatusClass(status: DeliveryHistoryEntry['status']): string {
                 </button>
             </footer>
         </section>
+
+        <ReportUsedEmailsModal
+            :show="showUsedEmailsModal"
+            :team-slug="teamSlug"
+            :report-id="reportId"
+            :active-emails="activeRecipientEmails"
+            @close="showUsedEmailsModal = false"
+        />
     </div>
 </template>

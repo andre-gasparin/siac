@@ -199,6 +199,7 @@ export interface ReportTableParameter {
     category?: string | null;
     unit?: string | null;
     decimals: number;
+    sort_order?: number;
     alert_1_min: number | null;
     alert_1_max: number | null;
     monitored_system_id?: number | null;

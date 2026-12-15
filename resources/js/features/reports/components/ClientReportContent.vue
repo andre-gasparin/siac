@@ -30,6 +30,7 @@ import {
     computeSystemStats,
     formatDateBr,
     formatDateTimeBr,
+    sortReportParametersByOrder,
 } from '@/features/reports/reportMetrics';
 import type { DeviationEntry } from '@/features/reports/reportMetrics';
 import type {
@@ -283,7 +284,10 @@ function getSubSystems(
         map.get(sid)!.parameters.push(param);
     }
 
-    return Array.from(map.values());
+    return Array.from(map.values()).map((sub) => ({
+        ...sub,
+        parameters: sortReportParametersByOrder(sub.parameters),
+    }));
 }
 
 function isGroupedBlock(system: SystemSection): boolean {

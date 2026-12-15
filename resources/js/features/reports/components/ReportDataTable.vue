@@ -18,6 +18,7 @@ import {
     getCategoryMeta,
     hasLimits,
     isValueOutsideLimits,
+    sortReportParametersByOrder,
 } from '@/features/reports/reportMetrics';
 import type {
     ReportTableParameter,
@@ -182,13 +183,15 @@ const systemTableSections = computed<SystemTableSection[]>(() => {
 
     return orderedSystems.map((sys) => {
         const sysParameters = isMultiSystem
-            ? props.parameters.filter(
-                  (parameter) =>
-                      (parameter.monitored_system_id ??
-                          props.primarySystem?.id ??
-                          0) === sys.id,
+            ? sortReportParametersByOrder(
+                  props.parameters.filter(
+                      (parameter) =>
+                          (parameter.monitored_system_id ??
+                              props.primarySystem?.id ??
+                              0) === sys.id,
+                  ),
               )
-            : props.parameters;
+            : sortReportParametersByOrder(props.parameters);
 
         const sysVisible = sysParameters.filter(
             (parameter) => !hiddenParameterIds.value.includes(parameter.id),
@@ -232,6 +235,12 @@ const systemTableSections = computed<SystemTableSection[]>(() => {
         };
     });
 });
+
+const orderedMenuParameters = computed(() =>
+    systemTableSections.value.length > 0
+        ? systemTableSections.value.flatMap((section) => section.parameters)
+        : props.parameters,
+);
 
 function toggleParameter(id: number): void {
     if (hiddenParameterIds.value.includes(id)) {
@@ -504,7 +513,7 @@ function openObservations(row: ReportTableRow): void {
 
                         <div class="max-h-56 space-y-1 overflow-y-auto pr-1">
                             <div
-                                v-for="parameter in parameters"
+                                v-for="parameter in orderedMenuParameters"
                                 :key="parameter.id"
                                 class="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-popover-foreground hover:bg-muted"
                             >

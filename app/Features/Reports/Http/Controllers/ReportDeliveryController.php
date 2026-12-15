@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Report;
 use App\Models\ReportRecipient;
 use App\Models\Team;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -46,6 +47,21 @@ class ReportDeliveryController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 
         return back()->with('success', $message);
+    }
+
+    public function usedEmails(
+        Request $request,
+        Team $current_team,
+        Report $report,
+        ConsolidatedReportService $reports,
+        ReportDeliveryService $delivery,
+    ): JsonResponse {
+        $this->authorizeAdmin($request);
+        $report = $reports->scopedReport($current_team, $report->id);
+
+        return response()->json([
+            'emails' => $delivery->usedEmails($current_team, $report),
+        ]);
     }
 
     public function storeRecipient(

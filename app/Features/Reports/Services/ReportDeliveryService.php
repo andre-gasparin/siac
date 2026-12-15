@@ -139,6 +139,73 @@ class ReportDeliveryService
         return $recipient;
     }
 
+    /**
+     * @return list<array{email: string, name: string, reports_count: int, last_used_at: ?string}>
+     */
+    public function usedEmails(Team $team, Report $report): array
+    {
+        abort_unless($report->team_id === $team->id, 404);
+
+        $rows = ReportRecipient::query()
+            ->where('team_id', $team->id)
+            ->where('report_id', '!=', $report->id)
+            ->orderByDesc('id')
+            ->get(['report_id', 'name', 'email', 'created_at']);
+
+        /** @var array<string, array{email: string, name: string, report_ids: array<int, true>, last_used_at: ?string}> $grouped */
+        $grouped = [];
+
+        foreach ($rows as $row) {
+            $email = trim(mb_strtolower($row->email));
+
+            if ($email === '') {
+                continue;
+            }
+
+            if (! isset($grouped[$email])) {
+                $grouped[$email] = [
+                    'email' => $email,
+                    'name' => trim($row->name),
+                    'report_ids' => [$row->report_id => true],
+                    'last_used_at' => $row->created_at?->toIso8601String(),
+                ];
+
+                continue;
+            }
+
+            if ($grouped[$email]['name'] === '' && trim($row->name) !== '') {
+                $grouped[$email]['name'] = trim($row->name);
+            }
+
+            $grouped[$email]['report_ids'][$row->report_id] = true;
+        }
+
+        $items = array_values(array_map(
+            static fn (array $entry): array => [
+                'email' => $entry['email'],
+                'name' => $entry['name'],
+                'reports_count' => count($entry['report_ids']),
+                'last_used_at' => $entry['last_used_at'],
+            ],
+            $grouped,
+        ));
+
+        usort($items, static function (array $a, array $b): int {
+            $nameComparison = strcasecmp(
+                $a['name'] !== '' ? $a['name'] : $a['email'],
+                $b['name'] !== '' ? $b['name'] : $b['email'],
+            );
+
+            if ($nameComparison !== 0) {
+                return $nameComparison;
+            }
+
+            return strcasecmp($a['email'], $b['email']);
+        });
+
+        return $items;
+    }
+
     public function resendIndividual(Team $team, Report $report, ReportRecipient $recipient, User $user): void
     {
         abort_unless($recipient->report_id === $report->id && $report->team_id === $team->id, 404);

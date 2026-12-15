@@ -139,6 +139,31 @@ export function formatPercentBr(part: number, total: number): string {
     return `${((part / total) * 100).toFixed(1).replace('.', ',')}%`;
 }
 
+export function sortReportParametersByOrder(
+    parameters: ReportTableParameter[],
+): ReportTableParameter[] {
+    const hasExplicitSortOrder = parameters.some(
+        (parameter) => typeof parameter.sort_order === 'number',
+    );
+
+    if (!hasExplicitSortOrder) {
+        return [...parameters];
+    }
+
+    return [...parameters].sort((left, right) => {
+        const orderDiff = (left.sort_order ?? 0) - (right.sort_order ?? 0);
+
+        if (orderDiff !== 0) {
+            return orderDiff;
+        }
+
+        return left.name.localeCompare(right.name, 'pt-BR', {
+            numeric: true,
+            sensitivity: 'base',
+        });
+    });
+}
+
 export function computeSystemStats(
     data?: ReportTableData | null,
     filterSystemId?: number | null,
@@ -157,8 +182,10 @@ export function computeSystemStats(
 
     const parameters =
         filterSystemId != null
-            ? data.parameters.filter(
-                  (p) => p.monitored_system_id === filterSystemId,
+            ? sortReportParametersByOrder(
+                  data.parameters.filter(
+                      (p) => p.monitored_system_id === filterSystemId,
+                  ),
               )
             : data.parameters;
 
