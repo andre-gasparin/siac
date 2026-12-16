@@ -55,7 +55,7 @@ const props = withDefaults(
         showMean: true,
         showCharts: true,
         showSystemColumn: false,
-        tableFontSize: 13,
+        tableFontSize: 14,
         hideGroupedFilter: false,
     },
 );
@@ -165,7 +165,7 @@ function getAverageFormatted(parameter: ReportTableParameter): string {
     const avg = getAverageNumeric(parameter);
 
     if (avg === null) {
-        return '—';
+        return '';
     }
 
     return formatNumericValue(avg, parameter.decimals);
@@ -463,7 +463,7 @@ const totalColumnsCount = computed(
                                 class="truncate border-r border-b border-border/70 px-2.5 py-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground"
                                 :title="parameter.system_name || undefined"
                             >
-                                {{ parameter.system_name || '—' }}
+                                {{ parameter.system_name }}
                             </td>
 
                             <!-- Tipo -->
@@ -483,12 +483,6 @@ const totalColumnsCount = computed(
                                             ?.code
                                     }}
                                 </span>
-                                <span
-                                    v-else
-                                    class="text-xs text-muted-foreground"
-                                >
-                                    —
-                                </span>
                             </td>
 
                             <!-- Limite -->
@@ -500,12 +494,6 @@ const totalColumnsCount = computed(
                                     class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[0.95em] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
                                 >
                                     {{ formatLimitsLabel(parameter) }}
-                                </span>
-                                <span
-                                    v-else
-                                    class="text-xs text-muted-foreground"
-                                >
-                                    —
                                 </span>
                             </td>
 

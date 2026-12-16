@@ -336,7 +336,7 @@ function getColumnAverage(
         );
 
     if (validValues.length === 0) {
-        return '—';
+        return '';
     }
 
     const sum = validValues.reduce((acc, v) => acc + v, 0);
@@ -609,7 +609,7 @@ function openObservations(row: ReportTableRow): void {
                 class="min-h-[190px] w-full max-w-full min-w-0 resize-y overflow-auto rounded-xl border border-border bg-card shadow-2xs"
             >
                 <table
-                    class="w-full min-w-max border-separate border-spacing-0 text-[11px] tabular-nums"
+                    class="w-full min-w-max border-separate border-spacing-0 text-[12px] tabular-nums"
                 >
                     <thead
                         class="sticky top-0 z-20 bg-muted/95 backdrop-blur-sm"
@@ -633,7 +633,7 @@ function openObservations(row: ReportTableRow): void {
                             >
                                 <div class="flex flex-col items-center gap-1">
                                     <span
-                                        class="line-clamp-2 w-full text-[11px] leading-tight font-bold text-foreground"
+                                        class="line-clamp-2 w-full text-[12px] leading-tight font-bold text-foreground"
                                         :title="parameter.name"
                                     >
                                         {{ parameter.name }}
@@ -672,7 +672,7 @@ function openObservations(row: ReportTableRow): void {
                                                 : undefined
                                         "
                                     >
-                                        {{ parameter.unit || '–' }}
+                                        {{ parameter.unit }}
                                     </span>
 
                                     <span
@@ -681,12 +681,6 @@ function openObservations(row: ReportTableRow): void {
                                         :title="`Limites: ${formatLimitsLabel(parameter)}`"
                                     >
                                         {{ formatLimitsLabel(parameter) }}
-                                    </span>
-                                    <span
-                                        v-else
-                                        class="text-[9.5px] text-muted-foreground"
-                                    >
-                                        —
                                     </span>
 
                                     <div

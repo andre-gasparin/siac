@@ -86,7 +86,7 @@ export function formatNumericValue(
     decimals: number,
 ): string {
     if (value === undefined || value === null || Number.isNaN(value)) {
-        return '—';
+        return '';
     }
 
     return value.toLocaleString('pt-BR', {

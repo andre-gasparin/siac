@@ -132,7 +132,7 @@ const emit = defineEmits<{
 }>();
 
 const createDefaultPreferences = (): ViewPreferences => ({
-    tableFont: 13,
+    tableFont: 14,
     technicalFont: 14,
     categories: {
         ON: true,
