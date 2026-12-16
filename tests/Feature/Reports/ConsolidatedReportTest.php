@@ -1682,15 +1682,19 @@ test('accepting a proofreading suggestion on rich HTML preserves icons, formatti
         ->assertJsonPath('status', 'accepted')
         ->assertJsonPath('item.id', $item->id)
         ->assertJsonPath('item.document.content.1.type', 'reportChart')
-        ->assertJsonPath('item.html', fn (string $value): bool => str_contains($value, 'resultados estão')
+        ->assertJsonPath('item.html', fn (string $value): bool => str_contains($value, '<strong>resultados</strong> estão')
             && str_contains($value, 'data-report-icon="success"')
             && str_contains($value, 'data-report-chart="chart-1"'));
 
     $item->refresh();
-    expect($item->comment)->toContain('resultados estão')
+    expect($item->comment)->toContain('<strong>resultados</strong> estão')
+        ->and($item->comment)->toContain('>Turbidez</strong>')
         ->and($item->comment)->toContain('data-report-icon="success"')
         ->and($item->comment)->toContain('data-report-chart="chart-1"')
-        ->and($item->metadata['editor']['document']['content'][0]['content'][4]['text'])->toBe('resultados estão')
+        ->and($item->metadata['editor']['document']['content'][0]['content'][2]['type'])->toBe('parameterReference')
+        ->and($item->metadata['editor']['document']['content'][0]['content'][4]['text'])->toBe('resultados')
+        ->and($item->metadata['editor']['document']['content'][0]['content'][4]['marks'])->toBe([['type' => 'bold']])
+        ->and($item->metadata['editor']['document']['content'][0]['content'][5]['text'])->toBe(' estão normal no período.')
         ->and($item->metadata['editor']['document']['content'][1]['type'])->toBe('reportChart');
 });
 
@@ -1730,7 +1734,8 @@ test('accepting multiple suggestions sequentially on the same report item succee
 
     $this->actingAs($this->admin)
         ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
-            'mode' => 'proofread',
+            'mode' => 'normal',
+            'instruction' => 'Melhore o texto',
         ])->assertOk()
         ->assertJsonPath('count', 2);
 
@@ -1756,6 +1761,189 @@ test('accepting multiple suggestions sequentially on the same report item succee
     $item->refresh();
     expect($item->comment)->toContain('resultados estão')
         ->and($item->comment)->toContain('análise foi concluída');
+});
+
+test('proofreading combines repeated corrections into one suggestion that keeps paragraphs, icons and formatting', function () {
+    $report = createConsolidatedReport($this);
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p><span class="report-icon report-icon-success" data-report-icon="success">✓</span> Olha eu achei muito bom, agente tava precisando. '
+            .'Depois que comecei <em>a usar vi que facilita</em> no dia a dia.</p>'
+            .'<p></p>'
+            .'<p><span class="report-icon report-icon-warning" data-report-icon="warning">⚠</span> Unica coisa ruim e a internet lenta. '
+            .'<strong>Fora</strong> isso ta tudo otimo. Valeu apena demais!</p>',
+    ]);
+    $corrected = 'Olha, eu achei muito bom, a gente estava precisando. Depois que comecei a usar vi que facilita no dia a dia. '
+        .'A única coisa ruim é a internet lenta. Fora isso, está tudo ótimo. Valeu a pena demais!';
+
+    app()->instance(GeminiService::class, new class($item, $corrected) extends GeminiService
+    {
+        public function __construct(private ReportItem $item, private string $corrected) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            $original = 'Olha eu achei muito bom, agente tava precisando. Depois que comecei a usar vi que facilita no dia a dia. '
+                .'Unica coisa ruim e a internet lenta. Fora isso ta tudo otimo. Valeu apena demais!';
+
+            return ['suggestions' => [
+                ['item_id' => $this->item->id, 'original_text' => $original, 'replacement_text' => $this->corrected, 'reason' => 'Correção geral.'],
+                ['item_id' => $this->item->id, 'original_text' => $original, 'replacement_text' => $this->corrected, 'reason' => 'Correção geral.'],
+                ['item_id' => $this->item->id, 'original_text' => 'agente tava', 'replacement_text' => 'a gente estava', 'reason' => 'Ortografia.'],
+            ]];
+        }
+    });
+
+    $response = $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+            'instruction' => 'Correção ortográfica nos comentários',
+        ])->assertOk()
+        ->assertJsonPath('count', 1);
+
+    expect(collect($response->json('suggestions.0.diff'))->where('type', 'delete')->pluck('text')->all())
+        ->toContain('agente tava', 'Unica', 'apena');
+
+    $suggestion = ReportSuggestion::query()->sole();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestion]), [
+            'decision' => 'accept',
+        ])->assertOk()
+        ->assertJsonPath('status', 'accepted');
+
+    $comment = $item->refresh()->comment;
+
+    expect(substr_count($comment, '<p>'))->toBe(3)
+        ->and($comment)->toContain('data-report-icon="success">✓</span> Olha, eu achei muito bom, a gente estava precisando.')
+        ->and($comment)->toContain('<em>a usar vi que facilita</em>')
+        ->and($comment)->toContain('data-report-icon="warning">⚠</span> A única coisa ruim é a internet lenta.')
+        ->and($comment)->toContain('<strong>Fora</strong> isso, está tudo ótimo. Valeu a pena demais!')
+        ->and(ReportSuggestion::query()->where('status', 'pending')->exists())->toBeFalse();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $suggestion]), [
+            'decision' => 'accept',
+        ])->assertOk()
+        ->assertJsonPath('status', 'accepted');
+});
+
+test('proofreading discards changes that remove or rewrite content', function () {
+    $report = createConsolidatedReport($this);
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>A analise ficou pronta. O sistema operou dentro dos limites durante todo o periodo informado.</p>',
+    ]);
+
+    app()->instance(GeminiService::class, new class($item) extends GeminiService
+    {
+        public function __construct(private ReportItem $item) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [[
+                'item_id' => $this->item->id,
+                'original_text' => 'A analise ficou pronta. O sistema operou dentro dos limites durante todo o periodo informado.',
+                'replacement_text' => 'A análise ficou pronta.',
+                'reason' => 'Resumo.',
+            ]]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'proofread',
+        ])->assertOk()
+        ->assertJsonPath('count', 1);
+
+    expect(ReportSuggestion::query()->sole()->replacement_text)
+        ->toBe('A análise ficou pronta. O sistema operou dentro dos limites durante todo o periodo informado.');
+});
+
+test('new agent suggestions supersede older pending suggestions of the same system', function () {
+    $report = createConsolidatedReport($this);
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Os resultado está normal.</p>',
+    ]);
+
+    app()->instance(GeminiService::class, new class($item) extends GeminiService
+    {
+        public function __construct(private ReportItem $item) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [[
+                'item_id' => $this->item->id,
+                'original_text' => 'resultado está',
+                'replacement_text' => 'resultados estão',
+                'reason' => 'Concordância.',
+            ]]];
+        }
+    });
+
+    foreach ([1, 2] as $round) {
+        $this->actingAs($this->admin)
+            ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+                'mode' => 'proofread',
+            ])->assertOk()
+            ->assertJsonPath('count', 1);
+    }
+
+    expect(ReportSuggestion::query()->orderBy('id')->pluck('status')->all())->toBe(['superseded', 'pending']);
+});
+
+test('accepting a suggestion retires pending suggestions that no longer apply', function () {
+    $report = createConsolidatedReport($this);
+    $item = ReportItem::query()->create([
+        'team_id' => $this->team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $this->system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<p>Os resultado está normal.</p>',
+    ]);
+
+    app()->instance(GeminiService::class, new class($item) extends GeminiService
+    {
+        public function __construct(private ReportItem $item) {}
+
+        public function generateJson(string $prompt, array $options = []): ?array
+        {
+            return ['suggestions' => [
+                ['item_id' => $this->item->id, 'original_text' => 'resultado está', 'replacement_text' => 'resultados estão', 'reason' => 'A.'],
+                ['item_id' => $this->item->id, 'original_text' => 'Os resultado está normal.', 'replacement_text' => 'Tudo normal.', 'reason' => 'B.'],
+            ]];
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->postJson(route('reports.suggestions.store', [$this->team, $report]), [
+            'mode' => 'normal',
+            'instruction' => 'Melhore o texto',
+        ])->assertOk()
+        ->assertJsonPath('count', 2);
+
+    [$first, $second] = ReportSuggestion::query()->orderBy('id')->get()->all();
+
+    $this->actingAs($this->admin)
+        ->patchJson(route('reports.suggestions.update', [$this->team, $report, $first]), [
+            'decision' => 'accept',
+        ])->assertOk();
+
+    expect($second->refresh()->status)->toBe('superseded')
+        ->and($item->refresh()->comment)->toBe('<p>Os resultados estão normal.</p>');
 });
 
 test('consolidated report agent ignores grouped child items and syncs accepted suggestions to grouped children', function () {

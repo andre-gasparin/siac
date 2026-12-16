@@ -15,12 +15,14 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import ReportCommentContent from '@/features/reports/components/ReportCommentContent.vue';
 import ReportDataTable from '@/features/reports/components/ReportDataTable.vue';
 import ReportEditorLauncher from '@/features/reports/components/ReportEditorLauncher.vue';
+import ReportSuggestionDiff from '@/features/reports/components/ReportSuggestionDiff.vue';
 import {
     hasSavedReportComment,
     resolveReportSystemStatus,
 } from '@/features/reports/systemStatus';
 import type {
     ReportPhrase,
+    ReportSuggestionDiffSegment,
     ReportSystem,
     ReportTableData,
 } from '@/features/reports/types';
@@ -51,6 +53,8 @@ interface ReportItem {
         original_text: string;
         replacement_text: string;
         reason: string | null;
+        diff?: ReportSuggestionDiffSegment[];
+        preview_html?: string | null;
     }>;
 }
 
@@ -282,6 +286,10 @@ const hasRenderableComment = computed(() => {
         comment.includes('<img')
     );
 });
+
+const activeSuggestion = computed(
+    () => props.system.item?.suggestions[0] ?? null,
+);
 
 const observationsCount = computed(() => {
     if (!props.systemData?.rows) {
@@ -817,7 +825,37 @@ defineExpose({
                 </div>
 
                 <!-- Corpo das Considerações (Editor quando em edição; Preview quando salvo/fechado) -->
-                <div v-if="isEditing" class="min-w-0 p-3.5 lg:p-4">
+                <div v-if="isEditing" class="grid min-w-0 gap-3 p-3.5 lg:p-4">
+                    <ReportSuggestionDiff
+                        v-if="activeSuggestion"
+                        :key="activeSuggestion.id"
+                        :mode="activeSuggestion.mode"
+                        :original-text="activeSuggestion.original_text"
+                        :replacement-text="activeSuggestion.replacement_text"
+                        :diff="activeSuggestion.diff"
+                        :preview-html="activeSuggestion.preview_html"
+                        :reason="activeSuggestion.reason"
+                        :error="suggestionErrors[activeSuggestion.id]"
+                        :resolving="resolvingSuggestions[activeSuggestion.id]"
+                        :charts="system.item!.charts"
+                        :team-slug="currentTeam.slug"
+                        :position="1"
+                        :total="system.item!.suggestions.length"
+                        @accept="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'accept',
+                            )
+                        "
+                        @reject="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'reject',
+                            )
+                        "
+                    />
                     <ReportEditorLauncher
                         ref="editorLauncherRef"
                         :current-team="currentTeam"
@@ -843,8 +881,38 @@ defineExpose({
                     data-test="system-comment-preview"
                     class="min-w-0 p-3.5 text-sm lg:p-4"
                 >
+                    <ReportSuggestionDiff
+                        v-if="activeSuggestion"
+                        :key="activeSuggestion.id"
+                        :mode="activeSuggestion.mode"
+                        :original-text="activeSuggestion.original_text"
+                        :replacement-text="activeSuggestion.replacement_text"
+                        :diff="activeSuggestion.diff"
+                        :preview-html="activeSuggestion.preview_html"
+                        :reason="activeSuggestion.reason"
+                        :error="suggestionErrors[activeSuggestion.id]"
+                        :resolving="resolvingSuggestions[activeSuggestion.id]"
+                        :charts="system.item!.charts"
+                        :team-slug="currentTeam.slug"
+                        :position="1"
+                        :total="system.item!.suggestions.length"
+                        @accept="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'accept',
+                            )
+                        "
+                        @reject="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'reject',
+                            )
+                        "
+                    />
                     <ReportCommentContent
-                        v-if="hasRenderableComment"
+                        v-else-if="hasRenderableComment"
                         :html="system.item!.comment!"
                         :document="system.item!.document"
                         :charts="system.item!.charts"
@@ -856,86 +924,6 @@ defineExpose({
                     >
                         Nenhuma consideração registrada para este sistema.
                     </p>
-                </div>
-            </div>
-
-            <!-- 3. Bloco de Sugestões de IA (se houver) -->
-            <div
-                v-if="system.item?.suggestions.length"
-                class="grid gap-2 rounded-xl border border-violet-200 bg-violet-50/60 p-4 dark:border-violet-900/40 dark:bg-violet-950/15"
-            >
-                <div
-                    v-for="suggestion in system.item.suggestions"
-                    :key="suggestion.id"
-                    class="rounded-xl border border-violet-200 bg-card p-3 text-sm dark:border-violet-900"
-                    :title="suggestion.reason ?? ''"
-                >
-                    <div class="flex items-start gap-2">
-                        <Bot class="mt-0.5 size-4 shrink-0 text-violet-600" />
-                        <div class="min-w-0 flex-1">
-                            <p>
-                                <del class="text-red-600">{{
-                                    suggestion.original_text
-                                }}</del>
-                            </p>
-                            <p
-                                class="mt-1 text-emerald-700 dark:text-emerald-300"
-                            >
-                                {{ suggestion.replacement_text }}
-                            </p>
-                            <p
-                                v-if="suggestion.reason"
-                                class="mt-1 text-xs text-muted-foreground"
-                            >
-                                {{ suggestion.reason }}
-                            </p>
-                            <p
-                                v-if="suggestionErrors[suggestion.id]"
-                                data-test="suggestion-error"
-                                class="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-                            >
-                                {{ suggestionErrors[suggestion.id] }}
-                            </p>
-                        </div>
-                    </div>
-                    <div class="mt-2 flex gap-2">
-                        <button
-                            type="button"
-                            class="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                            :disabled="resolvingSuggestions[suggestion.id]"
-                            @click="
-                                emit(
-                                    'resolveSuggestion',
-                                    suggestion.id,
-                                    'accept',
-                                )
-                            "
-                        >
-                            <Loader2
-                                v-if="resolvingSuggestions[suggestion.id]"
-                                class="mr-1 inline size-3 animate-spin"
-                            />
-                            <Check v-else class="mr-1 inline size-3" />Aprovar
-                        </button>
-                        <button
-                            type="button"
-                            class="rounded border px-3 py-1.5 text-xs transition hover:bg-muted disabled:opacity-50"
-                            :disabled="resolvingSuggestions[suggestion.id]"
-                            @click="
-                                emit(
-                                    'resolveSuggestion',
-                                    suggestion.id,
-                                    'reject',
-                                )
-                            "
-                        >
-                            <Loader2
-                                v-if="resolvingSuggestions[suggestion.id]"
-                                class="mr-1 inline size-3 animate-spin"
-                            />
-                            <X v-else class="mr-1 inline size-3" />Rejeitar
-                        </button>
-                    </div>
                 </div>
             </div>
         </div>

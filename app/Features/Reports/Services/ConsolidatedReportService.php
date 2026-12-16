@@ -3,6 +3,8 @@
 namespace App\Features\Reports\Services;
 
 use App\Features\DataTable\Services\DataTableDataBuilder;
+use App\Features\Reports\Agents\Support\ReportCommentTextProcessor;
+use App\Features\Reports\Agents\Support\ReportTextDiff;
 use App\Models\MonitoredSystem;
 use App\Models\Parameter;
 use App\Models\ParameterValue;
@@ -32,6 +34,8 @@ class ConsolidatedReportService
     public function __construct(
         private DataTableDataBuilder $dataBuilder,
         private ReportAccessLogService $accessLogs,
+        private ReportTextDiff $textDiff,
+        private ReportCommentTextProcessor $textProcessor,
     ) {}
 
     /**
@@ -1811,6 +1815,8 @@ class ConsolidatedReportService
                 'original_text' => $suggestion->original_text,
                 'replacement_text' => $suggestion->replacement_text,
                 'reason' => $suggestion->reason,
+                'diff' => $this->textDiff->segments($suggestion->original_text, $suggestion->replacement_text),
+                'preview_html' => $this->textProcessor->previewHtml($item->comment, $suggestion->original_text, $suggestion->replacement_text),
             ])->all(),
         ];
     }

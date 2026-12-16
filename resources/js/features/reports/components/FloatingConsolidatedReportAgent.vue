@@ -18,6 +18,7 @@ import {
 } from '@lucide/vue';
 import { nextTick, ref } from 'vue';
 import type { Component } from 'vue';
+import type { ReportSuggestionDiffSegment } from '@/features/reports/types';
 import { store as storeSuggestions } from '@/routes/reports/suggestions';
 
 export interface ConsolidatedSuggestion {
@@ -29,6 +30,8 @@ export interface ConsolidatedSuggestion {
     original_text: string;
     replacement_text: string;
     reason: string | null;
+    diff?: ReportSuggestionDiffSegment[];
+    preview_html?: string | null;
 }
 
 export interface AgentActivity {
@@ -233,7 +236,6 @@ async function send(): Promise<void> {
 
         if (suggestions.length > 0) {
             emit('suggestions', suggestions);
-            emit('focus', suggestions[0].system_id);
         }
     } finally {
         isSending.value = false;

@@ -349,17 +349,17 @@ PROMPT, ['timeout' => 25]);
             $item = ReportItem::query()->whereBelongsTo($report)->whereKey($locked->report_item_id)->lockForUpdate()->firstOrFail();
 
             if ($decision === 'accept') {
-                if ($locked->base_updated_at?->utc()->format('Y-m-d H:i:s') !== $item->updated_at?->utc()->format('Y-m-d H:i:s')) {
-                    throw ValidationException::withMessages(['suggestion' => 'A consideração mudou desde a análise. Gere novas sugestões.']);
-                }
-
                 $commentText = $this->textProcessor->extractPlainText($item->comment);
                 $metadata = $item->metadata ?? [];
                 $currentDocument = is_array($metadata['editor']['document'] ?? null)
                     ? $metadata['editor']['document']
                     : null;
 
-                if ($locked->original_text === '' || $commentText === '') {
+                if ($locked->original_text === '') {
+                    if ($commentText !== '' && ! $this->sameTimestamp($locked->base_updated_at, $item->updated_at)) {
+                        throw ValidationException::withMessages(['suggestion' => 'A consideração mudou desde a análise. Gere novas sugestões.']);
+                    }
+
                     $newComment = $this->sanitizeHtml($this->textProcessor->buildParagraphsHtml($locked->replacement_text));
                     $updatedDocument = $this->textProcessor->buildDocumentFromText($locked->replacement_text);
                 } else {
@@ -370,7 +370,7 @@ PROMPT, ['timeout' => 25]);
                     );
 
                     if ($replacedHtml === null) {
-                        throw ValidationException::withMessages(['suggestion' => 'O trecho sugerido não existe mais na consideração.']);
+                        throw ValidationException::withMessages(['suggestion' => 'A consideração mudou desde a análise. Gere novas sugestões.']);
                     }
 
                     $newComment = $this->sanitizeHtml($replacedHtml);
@@ -402,7 +402,11 @@ PROMPT, ['timeout' => 25]);
                 foreach ($pendingSiblings as $sibling) {
                     if ($sibling->original_text !== '' && $this->textProcessor->containsText($newComment, $sibling->original_text)) {
                         $sibling->update(['base_updated_at' => $item->updated_at]);
+
+                        continue;
                     }
+
+                    $sibling->update(['status' => 'superseded', 'resolved_at' => now()]);
                 }
 
                 $this->reports->revision($item, $user, 'agent');
@@ -423,6 +427,11 @@ PROMPT, ['timeout' => 25]);
 
             return $locked->refresh();
         });
+    }
+
+    private function sameTimestamp(?Carbon $expected, ?Carbon $actual): bool
+    {
+        return $expected?->clone()->utc()->format('Y-m-d H:i:s') === $actual?->clone()->utc()->format('Y-m-d H:i:s');
     }
 
     /**

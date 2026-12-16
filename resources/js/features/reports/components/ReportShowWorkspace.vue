@@ -1083,6 +1083,19 @@ function sendAgain() {
 
 function addAgentSuggestions(suggestions: ConsolidatedSuggestion[]) {
     let needsReload = false;
+    const newSuggestionIds = new Set(suggestions.map((item) => item.id));
+    const refreshedSystemIds = new Set(
+        suggestions.map((item) => item.system_id),
+    );
+
+    // The backend supersedes older pending suggestions of these systems.
+    for (const section of sections.value) {
+        if (section.item && refreshedSystemIds.has(section.id)) {
+            section.item.suggestions = section.item.suggestions.filter((item) =>
+                newSuggestionIds.has(item.id),
+            );
+        }
+    }
 
     for (const suggestion of suggestions) {
         const system = sections.value.find(
@@ -1106,6 +1119,33 @@ function addAgentSuggestions(suggestions: ConsolidatedSuggestion[]) {
             only: ['systems'],
         });
     }
+
+    focusSuggestedSystem(suggestions);
+}
+
+/**
+ * Mantém o sistema visível quando ele também recebeu sugestões; caso
+ * contrário, leva o usuário ao primeiro sistema com sugestão.
+ */
+function focusSuggestedSystem(suggestions: ConsolidatedSuggestion[]) {
+    if (suggestions.length === 0) {
+        return;
+    }
+
+    const currentSystemId =
+        layoutMode.value === 'lateral'
+            ? (activeLateralSystem.value?.id ?? null)
+            : activeNavSystemId.value;
+    const currentHasSuggestion =
+        currentSystemId !== null &&
+        suggestions.some(
+            (suggestion) => suggestion.system_id === currentSystemId,
+        );
+
+    void focusSystem(
+        currentHasSuggestion ? currentSystemId : suggestions[0].system_id,
+        true,
+    );
 }
 
 async function completeFocusSystem(systemId: number, openSection = false) {

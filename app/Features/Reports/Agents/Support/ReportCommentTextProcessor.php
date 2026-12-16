@@ -3,6 +3,7 @@
 namespace App\Features\Reports\Agents\Support;
 
 use DOMDocument;
+use DOMDocumentFragment;
 use DOMElement;
 use DOMNode;
 use DOMText;
@@ -13,6 +14,8 @@ class ReportCommentTextProcessor
     private const BLOCK_TAGS = [
         'p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre',
     ];
+
+    public function __construct(private ReportTextDiff $diff = new ReportTextDiff) {}
 
     public function extractPlainText(?string $html): string
     {
@@ -32,12 +35,8 @@ class ReportCommentTextProcessor
 
         $buffer = '';
 
-        foreach ($segments as $segment) {
-            if ($segment['type'] === 'text') {
-                $buffer .= str_replace("\u{00A0}", ' ', $segment['node']->nodeValue ?? '');
-            } elseif ($segment['type'] === 'break') {
-                $buffer .= "\n";
-            }
+        foreach ($this->domPieces($segments) as $piece) {
+            $buffer .= $piece['type'] === 'break' ? "\n" : str_replace("\u{00A0}", ' ', $piece['text']);
         }
 
         $buffer = str_replace(["\r\n", "\r"], "\n", $buffer);
@@ -65,14 +64,12 @@ class ReportCommentTextProcessor
         $segments = [];
         $this->collectDomSegments($wrapper, $segments);
 
-        return $this->findMatchInDomSegments($segments, $needle) !== null;
+        return $this->locateSubstring($this->flatten($this->domPieces($segments))['text'], $needle) !== null;
     }
 
     public function replaceInHtml(?string $html, string $originalText, string $replacementText): ?string
     {
-        $needle = $this->normalizeSearchText($originalText);
-
-        if ($needle === '' || $html === null || trim($html) === '') {
+        if ($html === null || trim($html) === '') {
             return null;
         }
 
@@ -85,54 +82,18 @@ class ReportCommentTextProcessor
 
         $segments = [];
         $this->collectDomSegments($wrapper, $segments);
-        $match = $this->findMatchInDomSegments($segments, $needle);
+        $updates = $this->replaceInPieces($this->domPieces($segments), $originalText, $replacementText);
 
-        if ($match === null) {
+        if ($updates === null) {
             return null;
         }
 
-        ['start' => $start, 'length' => $length, 'charMap' => $charMap] = $match;
-        $end = $start + $length - 1;
+        foreach ($updates as $segmentIndex => $text) {
+            $segment = $segments[$segmentIndex];
 
-        /** @var array<int, array{node: DOMText, min: int, max: int}> $touched */
-        $touched = [];
-        $order = [];
-
-        for ($i = $start; $i <= $end; $i++) {
-            $entry = $charMap[$i] ?? null;
-
-            if ($entry === null) {
-                continue;
+            if ($segment['type'] === 'text') {
+                $segment['node']->nodeValue = $text;
             }
-
-            $nodeId = spl_object_id($entry['node']);
-
-            if (! isset($touched[$nodeId])) {
-                $touched[$nodeId] = [
-                    'node' => $entry['node'],
-                    'min' => $entry['charIndex'],
-                    'max' => $entry['charIndex'],
-                ];
-                $order[] = $nodeId;
-            } else {
-                $touched[$nodeId]['min'] = min($touched[$nodeId]['min'], $entry['charIndex']);
-                $touched[$nodeId]['max'] = max($touched[$nodeId]['max'], $entry['charIndex']);
-            }
-        }
-
-        if ($order === []) {
-            return null;
-        }
-
-        foreach ($order as $position => $nodeId) {
-            $node = $touched[$nodeId]['node'];
-            $chars = $this->splitUtf8Chars($node->nodeValue ?? '');
-            $before = implode('', array_slice($chars, 0, $touched[$nodeId]['min']));
-            $after = implode('', array_slice($chars, $touched[$nodeId]['max'] + 1));
-
-            $node->nodeValue = $position === 0
-                ? $before.$replacementText.$after
-                : $before.$after;
         }
 
         $result = '';
@@ -154,88 +115,54 @@ class ReportCommentTextProcessor
             return null;
         }
 
-        $needle = $this->normalizeSearchText($originalText);
-
-        if ($needle === '') {
-            return null;
-        }
-
-        /** @var list<array{type: 'text', path: list<int|string>, text: string}|array{type: 'break'}> $segments */
+        /** @var list<array{type: 'text', path: list<int|string>, text: string}|array{type: 'locked', text: string}|array{type: 'break'}> $segments */
         $segments = [];
         $this->collectDocSegments($document, [], $segments);
+        $pieces = array_map(fn (array $segment): array => match ($segment['type']) {
+            'break' => ['type' => 'break'],
+            'locked' => ['type' => 'locked', 'text' => $segment['text']],
+            default => ['type' => 'text', 'text' => $segment['text']],
+        }, $segments);
+        $updates = $this->replaceInPieces($pieces, $originalText, $replacementText);
 
-        $flatChars = [];
-        /** @var list<array{segmentIndex: int, charIndex: int}|null> $charMap */
-        $charMap = [];
-
-        foreach ($segments as $segmentIndex => $segment) {
-            if ($segment['type'] === 'break') {
-                $flatChars[] = "\n";
-                $charMap[] = null;
-
-                continue;
-            }
-
-            foreach ($this->splitUtf8Chars($segment['text']) as $charIndex => $char) {
-                $flatChars[] = $char === "\u{00A0}" ? ' ' : $char;
-                $charMap[] = ['segmentIndex' => $segmentIndex, 'charIndex' => $charIndex];
-            }
-        }
-
-        $flatText = implode('', $flatChars);
-        $bounds = $this->locateSubstring($flatText, $needle);
-
-        if ($bounds === null) {
+        if ($updates === null) {
             return null;
         }
 
-        [$start, $length] = $bounds;
-        $end = $start + $length - 1;
+        foreach ($updates as $segmentIndex => $text) {
+            $segment = $segments[$segmentIndex];
 
-        /** @var array<int, array{min: int, max: int}> $touched */
-        $touched = [];
-        $order = [];
-
-        for ($i = $start; $i <= $end; $i++) {
-            $entry = $charMap[$i] ?? null;
-
-            if ($entry === null) {
-                continue;
+            if ($segment['type'] === 'text') {
+                $this->setDocTextAtPath($document, $segment['path'], $text);
             }
-
-            $segIdx = $entry['segmentIndex'];
-
-            if (! isset($touched[$segIdx])) {
-                $touched[$segIdx] = ['min' => $entry['charIndex'], 'max' => $entry['charIndex']];
-                $order[] = $segIdx;
-            } else {
-                $touched[$segIdx]['min'] = min($touched[$segIdx]['min'], $entry['charIndex']);
-                $touched[$segIdx]['max'] = max($touched[$segIdx]['max'], $entry['charIndex']);
-            }
-        }
-
-        if ($order === []) {
-            return null;
-        }
-
-        foreach ($order as $position => $segIdx) {
-            $segment = $segments[$segIdx];
-
-            if ($segment['type'] !== 'text') {
-                continue;
-            }
-
-            $chars = $this->splitUtf8Chars($segment['text']);
-            $before = implode('', array_slice($chars, 0, $touched[$segIdx]['min']));
-            $after = implode('', array_slice($chars, $touched[$segIdx]['max'] + 1));
-            $updatedText = $position === 0
-                ? $before.$replacementText.$after
-                : $before.$after;
-
-            $this->setDocTextAtPath($document, $segment['path'], $updatedText);
         }
 
         return $this->pruneEmptyTextNodes($document);
+    }
+
+    /**
+     * Replaces the first occurrence of $originalText in a plain text, tolerating
+     * whitespace differences. Returns null when the excerpt does not exist.
+     */
+    public function replaceInPlainText(string $text, string $originalText, string $replacementText): ?string
+    {
+        $tokens = preg_split('/\s+/u', $this->normalizeSearchText($originalText), -1, PREG_SPLIT_NO_EMPTY);
+
+        if ($tokens === false || $tokens === []) {
+            return null;
+        }
+
+        $pattern = implode('\s+', array_map(fn (string $token): string => preg_quote($token, '/'), $tokens));
+        $leadingBoundary = preg_match('/^[\p{L}\p{N}]/u', $tokens[0]) === 1 ? '(?<![\p{L}\p{N}])' : '';
+        $trailingBoundary = preg_match('/[\p{L}\p{N}]$/u', $tokens[array_key_last($tokens)]) === 1 ? '(?![\p{L}\p{N}])' : '';
+
+        if (preg_match('/'.$leadingBoundary.$pattern.$trailingBoundary.'/u', $text, $match, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+
+        return substr($text, 0, $match[0][1])
+            .trim($replacementText)
+            .substr($text, $match[0][1] + strlen($match[0][0]));
     }
 
     public function buildParagraphsHtml(string $text): string
@@ -293,7 +220,7 @@ class ReportCommentTextProcessor
     }
 
     /**
-     * @param  list<array{type: 'text', node: DOMText}|array{type: 'break'}>  $segments
+     * @param  list<array{type: 'text', node: DOMText}|array{type: 'locked', text: string}|array{type: 'break'}>  $segments
      */
     private function collectDomSegments(DOMNode $node, array &$segments): void
     {
@@ -311,6 +238,14 @@ class ReportCommentTextProcessor
             }
 
             if ($child->hasAttribute('data-report-chart') || $child->hasAttribute('data-report-icon')) {
+                continue;
+            }
+
+            if ($child->hasAttribute('data-parameter-ids')) {
+                if (($child->textContent ?? '') !== '') {
+                    $segments[] = ['type' => 'locked', 'text' => $child->textContent];
+                }
+
                 continue;
             }
 
@@ -337,53 +272,322 @@ class ReportCommentTextProcessor
     }
 
     /**
-     * @param  list<array{type: 'text', node: DOMText}|array{type: 'break'}>  $segments
-     * @return array{start: int, length: int, charMap: list<array{node: DOMText, charIndex: int}|null>}|null
+     * @param  list<array{type: 'text', node: DOMText}|array{type: 'locked', text: string}|array{type: 'break'}>  $segments
+     * @return list<array{type: 'text'|'locked', text: string}|array{type: 'break'}>
      */
-    private function findMatchInDomSegments(array $segments, string $needle): ?array
+    private function domPieces(array $segments): array
+    {
+        return array_map(fn (array $segment): array => match ($segment['type']) {
+            'break' => ['type' => 'break'],
+            'locked' => ['type' => 'locked', 'text' => $segment['text']],
+            default => ['type' => 'text', 'text' => $segment['node']->nodeValue ?? ''],
+        }, $segments);
+    }
+
+    /**
+     * @param  list<array{type: 'text'|'locked', text: string}|array{type: 'break'}>  $pieces
+     * @return array{text: string, charMap: list<array{piece: int, charIndex: int, editable: bool}|null>}
+     */
+    private function flatten(array $pieces): array
     {
         $flatChars = [];
-        /** @var list<array{node: DOMText, charIndex: int}|null> $charMap */
         $charMap = [];
 
-        foreach ($segments as $segment) {
-            if ($segment['type'] === 'break') {
+        foreach ($pieces as $pieceIndex => $piece) {
+            if ($piece['type'] === 'break') {
                 $flatChars[] = "\n";
                 $charMap[] = null;
 
                 continue;
             }
 
-            foreach ($this->splitUtf8Chars($segment['node']->nodeValue ?? '') as $charIndex => $char) {
+            foreach ($this->splitUtf8Chars($piece['text']) as $charIndex => $char) {
                 $flatChars[] = $char === "\u{00A0}" ? ' ' : $char;
-                $charMap[] = ['node' => $segment['node'], 'charIndex' => $charIndex];
+                $charMap[] = ['piece' => $pieceIndex, 'charIndex' => $charIndex, 'editable' => $piece['type'] === 'text'];
             }
         }
 
-        $flatText = implode('', $flatChars);
-        $bounds = $this->locateSubstring($flatText, $needle);
+        return ['text' => implode('', $flatChars), 'charMap' => $charMap];
+    }
+
+    /**
+     * Locates $originalText and applies only the words that differ from
+     * $replacementText, so untouched characters keep their nodes and marks.
+     *
+     * @param  list<array{type: 'text'|'locked', text: string}|array{type: 'break'}>  $pieces
+     * @return array<int, string>|null Updated text keyed by piece index.
+     */
+    private function replaceInPieces(array $pieces, string $originalText, string $replacementText): ?array
+    {
+        $plan = $this->planReplacement($pieces, $originalText, $replacementText);
+
+        if ($plan === null) {
+            return null;
+        }
+
+        $updates = [];
+
+        foreach ($plan as $pieceIndex => $chars) {
+            $updates[$pieceIndex] = implode('', array_map(
+                fn (array $char): string => $char['before']
+                    .($char['replace'] ?? ($char['deleted'] ? '' : $char['char']))
+                    .$char['after'],
+                $chars,
+            ));
+        }
+
+        return $updates;
+    }
+
+    /**
+     * Describes, character by character, what changes in each touched text
+     * piece: deleted characters, the replacement placed on the first deleted
+     * character of a change, and texts inserted before or after a character.
+     *
+     * @param  list<array{type: 'text'|'locked', text: string}|array{type: 'break'}>  $pieces
+     * @return array<int, list<array{char: string, deleted: bool, replace: string|null, before: string, after: string}>>|null
+     */
+    private function planReplacement(array $pieces, string $originalText, string $replacementText): ?array
+    {
+        $needle = $this->normalizeSearchText($originalText);
+
+        if ($needle === '') {
+            return null;
+        }
+
+        $flat = $this->flatten($pieces);
+        $bounds = $this->locateSubstring($flat['text'], $needle);
 
         if ($bounds === null) {
             return null;
         }
 
-        return [
-            'start' => $bounds[0],
-            'length' => $bounds[1],
-            'charMap' => $charMap,
-        ];
+        [$start, $length] = $bounds;
+        $matchedText = mb_substr($flat['text'], $start, $length, 'UTF-8');
+        $hunks = $this->diff->hunks($matchedText, $this->normalizeSearchText($replacementText), mergeAdjacent: false);
+        $chars = [];
+
+        foreach ($pieces as $pieceIndex => $piece) {
+            if ($piece['type'] === 'text') {
+                $chars[$pieceIndex] = array_map(
+                    fn (string $char): array => ['char' => $char, 'deleted' => false, 'replace' => null, 'before' => '', 'after' => ''],
+                    $this->splitUtf8Chars($piece['text']),
+                );
+            }
+        }
+
+        $touched = [];
+
+        foreach ($hunks as $hunk) {
+            $from = $start + $hunk['start'];
+            $to = $from + $hunk['length'];
+            $entries = [];
+
+            for ($position = $from; $position < $to; $position++) {
+                $entry = $flat['charMap'][$position] ?? null;
+
+                if ($entry !== null) {
+                    $entries[] = $entry;
+                }
+            }
+
+            if (array_filter($entries, fn (array $entry): bool => ! $entry['editable']) !== []) {
+                continue;
+            }
+
+            if ($entries === []) {
+                $anchor = $this->insertionAnchor($flat, $from, $to);
+
+                if ($anchor === null || $hunk['replacement'] === '') {
+                    continue;
+                }
+
+                ['entry' => $entry, 'after' => $after] = $anchor;
+                $chars[$entry['piece']][$entry['charIndex']][$after ? 'after' : 'before'] .= $hunk['replacement'];
+                $touched[$entry['piece']] = true;
+
+                continue;
+            }
+
+            foreach ($entries as $index => $entry) {
+                $chars[$entry['piece']][$entry['charIndex']]['deleted'] = true;
+
+                if ($index === 0) {
+                    $chars[$entry['piece']][$entry['charIndex']]['replace'] = $hunk['replacement'];
+                }
+
+                $touched[$entry['piece']] = true;
+            }
+        }
+
+        return array_intersect_key($chars, $touched);
+    }
+
+    /**
+     * HTML of the current comment with the suggested changes marked inline:
+     * removed text inside <del> and new text inside <ins>, keeping icons,
+     * formatting and paragraphs. Returns null when the suggestion no longer
+     * matches the comment.
+     */
+    public function previewHtml(?string $html, string $originalText, string $replacementText): ?string
+    {
+        if (trim($originalText) === '') {
+            $lines = $this->splitParagraphLines($replacementText);
+
+            return $lines === [] ? null : implode('', array_map(
+                fn (string $line): string => '<p><ins>'.htmlspecialchars($line, ENT_QUOTES | ENT_HTML5, 'UTF-8').'</ins></p>',
+                $lines,
+            ));
+        }
+
+        if ($html === null || trim($html) === '') {
+            return null;
+        }
+
+        $dom = $this->loadHtml($html);
+        $wrapper = $dom->getElementById('report-comment-root');
+
+        if (! $wrapper instanceof DOMElement) {
+            return null;
+        }
+
+        $segments = [];
+        $this->collectDomSegments($wrapper, $segments);
+        $plan = $this->planReplacement($this->domPieces($segments), $originalText, $replacementText);
+
+        if ($plan === null) {
+            return null;
+        }
+
+        foreach ($plan as $segmentIndex => $chars) {
+            $segment = $segments[$segmentIndex];
+
+            if ($segment['type'] === 'text' && $segment['node']->parentNode !== null) {
+                $segment['node']->parentNode->replaceChild($this->previewFragment($dom, $chars), $segment['node']);
+            }
+        }
+
+        $result = '';
+
+        foreach ($wrapper->childNodes as $child) {
+            $result .= $dom->saveHTML($child);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{char: string, deleted: bool, replace: string|null, before: string, after: string}>  $chars
+     */
+    private function previewFragment(DOMDocument $dom, array $chars): DOMDocumentFragment
+    {
+        $fragment = $dom->createDocumentFragment();
+        $text = '';
+        $deleted = '';
+        $pendingInsert = '';
+
+        $append = function (string $tag, string $content) use ($dom, $fragment): void {
+            if ($content === '') {
+                return;
+            }
+
+            if ($tag === '#text') {
+                $fragment->appendChild($dom->createTextNode($content));
+
+                return;
+            }
+
+            $element = $dom->createElement($tag);
+            $element->appendChild($dom->createTextNode($content));
+            $fragment->appendChild($element);
+        };
+        $flushText = function () use (&$text, $append): void {
+            $append('#text', $text);
+            $text = '';
+        };
+        $flushDeleted = function () use (&$deleted, &$pendingInsert, $append): void {
+            $append('del', $deleted);
+            $append('ins', $pendingInsert);
+            $deleted = '';
+            $pendingInsert = '';
+        };
+
+        foreach ($chars as $char) {
+            if ($char['before'] !== '') {
+                $flushText();
+                $flushDeleted();
+                $append('ins', $char['before']);
+            }
+
+            if ($char['deleted']) {
+                $flushText();
+                $deleted .= $char['char'];
+                $pendingInsert .= $char['replace'] ?? '';
+            } else {
+                $flushDeleted();
+                $text .= $char['char'];
+            }
+
+            if ($char['after'] !== '') {
+                $flushText();
+                $flushDeleted();
+                $append('ins', $char['after']);
+            }
+        }
+
+        $flushText();
+        $flushDeleted();
+
+        return $fragment;
+    }
+
+    /**
+     * Picks the character an inserted text should be attached to: after the
+     * previous word when possible, otherwise before the next character.
+     *
+     * @param  array{text: string, charMap: list<array{piece: int, charIndex: int, editable: bool}|null>}  $flat
+     * @return array{entry: array{piece: int, charIndex: int, editable: bool}, after: bool}|null
+     */
+    private function insertionAnchor(array $flat, int $from, int $to): ?array
+    {
+        $previous = $from > 0 ? ($flat['charMap'][$from - 1] ?? null) : null;
+        $next = $flat['charMap'][$to] ?? null;
+        $previous = $previous !== null && $previous['editable'] ? $previous : null;
+        $next = $next !== null && $next['editable'] ? $next : null;
+        $previousIsWord = $previous !== null
+            && preg_match('/\S/u', mb_substr($flat['text'], $from - 1, 1, 'UTF-8')) === 1;
+
+        if ($previous !== null && $previousIsWord) {
+            return ['entry' => $previous, 'after' => true];
+        }
+
+        if ($next !== null) {
+            return ['entry' => $next, 'after' => false];
+        }
+
+        return $previous !== null ? ['entry' => $previous, 'after' => true] : null;
     }
 
     /**
      * @param  array<string, mixed>  $node
      * @param  list<int|string>  $path
-     * @param  list<array{type: 'text', path: list<int|string>, text: string}|array{type: 'break'}>  $segments
+     * @param  list<array{type: 'text', path: list<int|string>, text: string}|array{type: 'locked', text: string}|array{type: 'break'}>  $segments
      */
     private function collectDocSegments(array $node, array $path, array &$segments): void
     {
         $type = $node['type'] ?? null;
 
-        if (in_array($type, ['reportChart', 'reportIcon', 'image', 'parameterReference'], true)) {
+        if (in_array($type, ['reportChart', 'reportIcon', 'image'], true)) {
+            return;
+        }
+
+        if ($type === 'parameterReference') {
+            $label = $node['attrs']['label'] ?? null;
+
+            if (is_string($label) && $label !== '') {
+                $segments[] = ['type' => 'locked', 'text' => $label];
+            }
+
             return;
         }
 

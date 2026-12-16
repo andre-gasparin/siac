@@ -276,6 +276,8 @@ export interface ReportShowItem {
         original_text: string;
         replacement_text: string;
         reason: string | null;
+        diff?: ReportSuggestionDiffSegment[];
+        preview_html?: string | null;
     }>;
 }
 
@@ -347,4 +349,9 @@ export interface ReportShowProps {
     currentTeam: Team;
     activeRecipientsCount?: number;
     existingReportsByDate?: Record<string, number>;
+}
+
+export interface ReportSuggestionDiffSegment {
+    type: 'equal' | 'delete' | 'insert';
+    text: string;
 }

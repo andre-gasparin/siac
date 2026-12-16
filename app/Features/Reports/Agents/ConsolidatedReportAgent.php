@@ -4,6 +4,7 @@ namespace App\Features\Reports\Agents;
 
 use App\Features\Reports\Agents\Support\ReportAgentToolRegistry;
 use App\Features\Reports\Agents\Support\ReportCommentTextProcessor;
+use App\Features\Reports\Agents\Support\ReportTextDiff;
 use App\Features\Reports\Services\ConsolidatedReportService;
 use App\Infrastructure\AI\GeminiService;
 use App\Models\Report;
@@ -23,6 +24,7 @@ class ConsolidatedReportAgent
         private ReportAgentToolRegistry $tools,
         private ConsolidatedReportService $reports,
         private ReportCommentTextProcessor $textProcessor,
+        private ReportTextDiff $diff,
     ) {}
 
     /**
@@ -103,46 +105,29 @@ class ConsolidatedReportAgent
         }
 
         $candidates = is_array($decision['suggestions'] ?? null)
-            ? array_slice($decision['suggestions'], 0, 30)
+            ? array_values(array_filter(array_slice($decision['suggestions'], 0, 30), 'is_array'))
             : [];
         $itemMap = $items->keyBy('id');
         $createdSuggestions = [];
 
         if ($candidates !== []) {
-            DB::transaction(function () use ($candidates, $itemMap, $team, $report, $user, $mode, &$createdSuggestions): void {
-                foreach ($candidates as $candidate) {
-                    if (! is_array($candidate)) {
-                        continue;
-                    }
+            $proposals = $mode === 'proofread'
+                ? $this->proofreadProposals($candidates, $itemMap)
+                : $this->rewriteProposals($candidates, $itemMap);
 
-                    $item = $itemMap->get((int) ($candidate['item_id'] ?? 0));
-                    $original = trim((string) ($candidate['original_text'] ?? ''));
-                    $replacement = trim((string) ($candidate['replacement_text'] ?? ''));
+            DB::transaction(function () use ($proposals, $team, $report, $user, $mode, &$createdSuggestions): void {
+                $supersededItemIds = [];
 
-                    if (! $item || ! $item->show_data_results || $replacement === '') {
-                        continue;
-                    }
+                foreach ($proposals as $proposal) {
+                    /** @var ReportItem $item */
+                    $item = $proposal['item'];
 
-                    $commentText = $this->textProcessor->extractPlainText($item->comment);
-
-                    if ($commentText === '') {
-                        if ($mode === 'proofread') {
-                            continue;
-                        }
-
-                        $original = '';
-                    } else {
-                        if ($original === $replacement) {
-                            continue;
-                        }
-
-                        if ($original === '' || ! $this->textProcessor->containsText($item->comment, $original)) {
-                            $original = $commentText;
-                        }
-
-                        if ($original === $replacement) {
-                            continue;
-                        }
+                    if (! in_array($item->id, $supersededItemIds, true)) {
+                        ReportSuggestion::query()
+                            ->where('report_item_id', $item->id)
+                            ->where('status', 'pending')
+                            ->update(['status' => 'superseded', 'resolved_at' => now()]);
+                        $supersededItemIds[] = $item->id;
                     }
 
                     $suggestion = ReportSuggestion::query()->create([
@@ -151,13 +136,12 @@ class ConsolidatedReportAgent
                         'report_item_id' => $item->id,
                         'created_by' => $user->id,
                         'mode' => $mode,
-                        'original_text' => $original,
-                        'replacement_text' => $replacement,
-                        'reason' => mb_substr(trim((string) ($candidate['reason'] ?? '')), 0, 2000),
+                        'original_text' => $proposal['original'],
+                        'replacement_text' => $proposal['replacement'],
+                        'reason' => mb_substr($proposal['reason'], 0, 2000),
                         'base_updated_at' => $item->updated_at,
                     ]);
 
-                    $suggestion->setRelation('reportItem', $item);
                     $createdSuggestions[] = [
                         'id' => $suggestion->id,
                         'report_item_id' => $suggestion->report_item_id,
@@ -167,6 +151,8 @@ class ConsolidatedReportAgent
                         'original_text' => $suggestion->original_text,
                         'replacement_text' => $suggestion->replacement_text,
                         'reason' => $suggestion->reason,
+                        'diff' => $this->diff->segments($suggestion->original_text, $suggestion->replacement_text),
+                        'preview_html' => $this->textProcessor->previewHtml($item->comment, $suggestion->original_text, $suggestion->replacement_text),
                     ];
                 }
 
@@ -195,6 +181,146 @@ class ConsolidatedReportAgent
     }
 
     /**
+     * Free-form proposals (new comments or improvements). When the excerpt is
+     * not found, the whole comment is used as the base.
+     *
+     * @param  list<array<string, mixed>>  $candidates
+     * @param  Collection<int, ReportItem>  $itemMap
+     * @return list<array{item: ReportItem, original: string, replacement: string, reason: string}>
+     */
+    private function rewriteProposals(array $candidates, Collection $itemMap): array
+    {
+        $proposals = [];
+
+        foreach ($candidates as $candidate) {
+            $item = $itemMap->get((int) ($candidate['item_id'] ?? 0));
+            $original = trim((string) ($candidate['original_text'] ?? ''));
+            $replacement = trim((string) ($candidate['replacement_text'] ?? ''));
+
+            if (! $item || ! $item->show_data_results || $replacement === '') {
+                continue;
+            }
+
+            $commentText = $this->textProcessor->extractPlainText($item->comment);
+
+            if ($commentText === '') {
+                $original = '';
+            } elseif ($original === '' || ! $this->textProcessor->containsText($item->comment, $original)) {
+                $original = $commentText;
+            }
+
+            if ($original === $replacement || ($original !== '' && $this->diff->hunks($original, $replacement) === [])) {
+                continue;
+            }
+
+            $proposals[] = [
+                'item' => $item,
+                'original' => $original,
+                'replacement' => $replacement,
+                'reason' => trim((string) ($candidate['reason'] ?? '')),
+            ];
+        }
+
+        return $proposals;
+    }
+
+    /**
+     * Combines every correction returned for an item into a single proposal over
+     * the full comment, keeping only small word-level changes. Anything that
+     * would remove sentences, merge paragraphs or rewrite the text is discarded.
+     *
+     * @param  list<array<string, mixed>>  $candidates
+     * @param  Collection<int, ReportItem>  $itemMap
+     * @return list<array{item: ReportItem, original: string, replacement: string, reason: string}>
+     */
+    private function proofreadProposals(array $candidates, Collection $itemMap): array
+    {
+        /** @var array<int, list<array<string, mixed>>> $candidatesByItem */
+        $candidatesByItem = [];
+
+        foreach ($candidates as $candidate) {
+            $candidatesByItem[(int) ($candidate['item_id'] ?? 0)][] = $candidate;
+        }
+
+        $proposals = [];
+
+        foreach ($candidatesByItem as $itemId => $itemCandidates) {
+            $item = $itemMap->get($itemId);
+
+            if (! $item || ! $item->show_data_results) {
+                continue;
+            }
+
+            $commentText = $this->textProcessor->extractPlainText($item->comment);
+
+            if ($commentText === '') {
+                continue;
+            }
+
+            $corrected = $commentText;
+            $reasons = [];
+
+            foreach ($itemCandidates as $candidate) {
+                $original = trim((string) ($candidate['original_text'] ?? ''));
+                $replacement = trim((string) ($candidate['replacement_text'] ?? ''));
+
+                if ($original === '' || $replacement === '' || $original === $replacement) {
+                    continue;
+                }
+
+                $applied = $this->textProcessor->replaceInPlainText($corrected, $original, $replacement);
+
+                if ($applied === null) {
+                    continue;
+                }
+
+                $corrected = $applied;
+                $reason = trim((string) ($candidate['reason'] ?? ''));
+
+                if ($reason !== '' && ! in_array($reason, $reasons, true)) {
+                    $reasons[] = $reason;
+                }
+            }
+
+            $hunks = array_values(array_filter(
+                $this->diff->hunks($commentText, $corrected),
+                fn (array $hunk): bool => $this->isSafeProofreadChange($hunk),
+            ));
+            $deletedWords = array_sum(array_column($hunks, 'deleted_words'));
+
+            if ($hunks === [] || $deletedWords > max(3, (int) ceil($this->diff->wordCount($commentText) * 0.5))) {
+                continue;
+            }
+
+            $proposals[] = [
+                'item' => $item,
+                'original' => $commentText,
+                'replacement' => $this->diff->apply($commentText, $hunks),
+                'reason' => implode(' ', $reasons),
+            ];
+        }
+
+        return $proposals;
+    }
+
+    /**
+     * @param  array{original: string, replacement: string, deleted_words: int, inserted_words: int}  $hunk
+     */
+    private function isSafeProofreadChange(array $hunk): bool
+    {
+        if (str_contains($hunk['original'], "\n") || str_contains($hunk['replacement'], "\n")) {
+            return false;
+        }
+
+        if ($hunk['deleted_words'] > 4 || $hunk['inserted_words'] > 5) {
+            return false;
+        }
+
+        return $hunk['deleted_words'] - $hunk['inserted_words'] <= 1
+            && $hunk['inserted_words'] - $hunk['deleted_words'] <= 2;
+    }
+
+    /**
      * @param  Collection<int, ReportItem>  $items
      * @param  array<int, list<array{system_id: int|null, system_name: string|null}>>  $groupedChildrenByParent
      * @param  list<array{role: string, content: string}>  $messages
@@ -214,6 +340,16 @@ class ConsolidatedReportAgent
         $scope = $mode === 'proofread'
             ? 'Corrija somente ortografia, acentuação, pontuação e concordância em português dos comentários dos sistemas habilitados. Não mude fatos, números, tom ou significado.'
             : 'Atenda à instrução do usuário e responda dúvidas ou proponha alterações e comentários objetivos nas considerações dos sistemas habilitados.';
+
+        $proofreadRules = $mode === 'proofread' ? <<<'RULES'
+
+Regras do modo de correção ortográfica (prevalecem sobre as demais):
+A. Não use ferramentas: retorne tool_calls vazio.
+B. Para cada sistema habilitado com comentário, retorne uma sugestão para cada palavra ou expressão curta com erro (ortografia, acentuação, pontuação, concordância ou crase).
+C. original_text deve ser um trecho LITERAL e CURTO (de 1 a 5 palavras) copiado exatamente do comentário, com contexto suficiente para ser único; replacement_text é o mesmo trecho apenas corrigido.
+D. Nunca reescreva frases, nunca junte ou separe parágrafos, nunca remova, resuma, reordene ou acrescente informações, e preserve números, unidades, nomes de parâmetros e termos técnicos.
+E. Se um comentário não tiver erros, não retorne sugestões para ele.
+RULES : '';
 
         $itemsPayload = $items->map(fn (ReportItem $item): array => [
             'item_id' => $item->id,
@@ -271,7 +407,7 @@ Regras Essenciais:
 1. Data de Referência do Relatório: Utilize a data de referência ({$reportDateFormatted} / {$reportDateIso}) ao pesquisar medições em get_operational_metrics ou verificar fatos.
 2. Apenas Sistemas Habilitados: Ao gerar considerações ou comentários (ex.: "Faça o comentário das considerações"), gere sugestões EXCLUSIVAMENTE para os sistemas onde show_data_results é true. Sistemas com show_data_results = false estão DESABILITADOS e NUNCA devem receber sugestões ou comentários. Quando um item possuir grouped_systems, eles compartilham o mesmo cartão e considerações: analise as medições de todos os sistemas do grupo, mas retorne a sugestão sempre usando o item_id do item principal.
 3. Tratamento de Comentários:
-   - Se o sistema habilitado já possui comentário preenchido, use esse comentário como base, aprimore com a nova análise do dia ({$reportDateFormatted}) e sugira a substituição em replacement_text.
+   - Fora do modo de correção ortográfica, se o sistema habilitado já possui comentário preenchido, use esse comentário como base, aprimore com a nova análise do dia ({$reportDateFormatted}) e sugira a substituição em replacement_text.
    - Se o sistema habilitado não possuir comentário (estiver vazio), elabore um comentário técnico completo para ele baseado nas medições do dia e coloque original_text como "".
 4. Estilo de Escrita da Empresa: Ao melhorar comentários ou redigir novas considerações, consulte search_previous_comments para reproduzir com fidelidade o estilo de redação técnica, termos, vocabulário e padrão formal adotados nos relatórios anteriores desta empresa, mantendo o sentido e os dados reais.
 5. Perguntas sobre Funções ("Quais suas funções?"): Se o usuário perguntar quais são suas funções ou o que você faz, responda de forma clara, amigável e estruturada com todas as suas capacidades no campo message (com suggestions como []):
@@ -285,6 +421,7 @@ Regras Essenciais:
 6. Se o usuário fez uma pergunta, análise ou dúvida sem solicitar alterações no texto, preencha message e deixe suggestions como array vazio [].
 7. Se precisar consultar medições ou fatos históricos com ferramentas antes de responder, preencha tool_calls com até 5 chamadas e retorne suggestions como [].
 8. Não use HTML ou Markdown em message ou reason.
+{$proofreadRules}
 
 Contexto:
 {$context}
