@@ -144,6 +144,7 @@ const createDefaultPreferences = (): ViewPreferences => ({
     showTags: false,
     showMean: true,
     showCharts: true,
+    showImages: true,
 });
 
 const preferences = ref<ViewPreferences>(createDefaultPreferences());
@@ -1666,6 +1667,7 @@ function updateComment(
                                     :charts="system.item.charts"
                                     :team-slug="currentTeam?.slug"
                                     :chart-collapse-signal="chartCollapseSignal"
+                                    :images-collapsed="!preferences.showImages"
                                 />
                             </div>
                             <p

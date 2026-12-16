@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronUp, Loader2 } from '@lucide/vue';
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { hydrateReportIconsInHtml } from '@/features/reports/reportIcons';
 import type { ReportChartConfig } from '@/features/reports/types';
 import { data as chartDataRoute } from '@/routes/reports/charts';
@@ -26,7 +26,19 @@ const props = defineProps<{
     charts?: Record<string, ChartSeries[]>;
     teamSlug?: string;
     chartCollapseSignal?: { seq: number; collapsed: boolean } | null;
+    imagesCollapsed?: boolean;
 }>();
+
+const USER_IMAGE_SELECTOR = 'img:not(.siac-marcador)';
+const IMAGE_ICON_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
+const CHEVRON_DOWN_SVG =
+    '<svg class="report-image-icon-expand" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const CHEVRON_UP_SVG =
+    '<svg class="report-image-icon-collapse" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
+
+const contentRef = ref<HTMLElement | null>(null);
+const collapsedImages = reactive<Record<string, boolean>>({});
 
 const fetchedCharts = reactive<Record<string, ChartSeries[]>>({});
 const loadingCharts = reactive<Record<string, boolean>>({});
@@ -43,6 +55,78 @@ function isChartCollapsed(chartId: string): boolean {
 
 function toggleChartCollapse(chartId: string): void {
     collapsedCharts[chartId] = !isChartCollapsed(chartId);
+}
+
+function isImageCollapsed(imageKey: string): boolean {
+    if (imageKey in collapsedImages) {
+        return collapsedImages[imageKey];
+    }
+
+    return Boolean(props.imagesCollapsed);
+}
+
+/**
+ * Envolve as imagens coladas pelo usuário (ignorando os marcadores de
+ * status) com um contêiner que permite recolhê-las e expandi-las.
+ */
+function wrapUserImages(parsed: Document): void {
+    parsed.querySelectorAll(USER_IMAGE_SELECTOR).forEach((img, index) => {
+        const wrapper = parsed.createElement('span');
+        wrapper.className = 'report-image-wrap';
+        wrapper.setAttribute('data-report-image', String(index));
+        wrapper.setAttribute('data-collapsed', 'false');
+
+        const placeholder = parsed.createElement('span');
+        placeholder.className = 'report-image-placeholder';
+        placeholder.innerHTML = `${IMAGE_ICON_SVG}<span>Imagem</span>`;
+
+        const toggle = parsed.createElement('button');
+        toggle.className = 'report-image-toggle';
+        toggle.setAttribute('type', 'button');
+        toggle.setAttribute('data-test', 'toggle-preview-image-collapse');
+        toggle.setAttribute('data-report-image-toggle', String(index));
+        toggle.innerHTML = `${CHEVRON_DOWN_SVG}${CHEVRON_UP_SVG}`;
+
+        img.replaceWith(wrapper);
+        wrapper.append(placeholder, img, toggle);
+    });
+}
+
+function syncImageStates(): void {
+    contentRef.value
+        ?.querySelectorAll<HTMLElement>('[data-report-image]')
+        .forEach((wrapper) => {
+            const collapsed = isImageCollapsed(
+                wrapper.getAttribute('data-report-image') ?? '',
+            );
+            wrapper.setAttribute(
+                'data-collapsed',
+                collapsed ? 'true' : 'false',
+            );
+
+            const toggle = wrapper.querySelector<HTMLElement>(
+                '[data-report-image-toggle]',
+            );
+            const label = collapsed ? 'Expandir imagem' : 'Ocultar imagem';
+            toggle?.setAttribute('title', label);
+            toggle?.setAttribute('aria-label', label);
+            toggle?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        });
+}
+
+function handleContentClick(event: MouseEvent): void {
+    const toggle = (event.target as HTMLElement | null)?.closest(
+        '[data-report-image-toggle]',
+    );
+
+    if (!toggle) {
+        return;
+    }
+
+    event.preventDefault();
+
+    const imageKey = toggle.getAttribute('data-report-image-toggle') ?? '';
+    collapsedImages[imageKey] = !isImageCollapsed(imageKey);
 }
 
 function csrfToken(): string {
@@ -122,6 +206,7 @@ const segments = computed<CommentSegment[]>(() => {
     collectDocumentCharts(props.document, byId, ordered);
 
     const parsed = new DOMParser().parseFromString(normalizedHtml, 'text/html');
+    wrapUserImages(parsed);
     const result: CommentSegment[] = [];
     let htmlBuffer = '';
     let segmentIndex = 0;
@@ -299,6 +384,28 @@ watch(
 );
 
 watch(
+    () => props.imagesCollapsed,
+    () => {
+        for (const key of Object.keys(collapsedImages)) {
+            delete collapsedImages[key];
+        }
+    },
+);
+
+watch(
+    [segments, () => props.imagesCollapsed, collapsedImages],
+    syncImageStates,
+    {
+        flush: 'post',
+        deep: true,
+    },
+);
+
+onMounted(() => {
+    void nextTick(syncImageStates);
+});
+
+watch(
     [segments, () => props.charts, () => props.teamSlug],
     () => {
         for (const segment of segments.value) {
@@ -312,7 +419,11 @@ watch(
 </script>
 
 <template>
-    <div class="report-comment-content min-w-0 space-y-3">
+    <div
+        ref="contentRef"
+        class="report-comment-content min-w-0 space-y-3"
+        @click="handleContentClick"
+    >
         <template v-for="segment in segments" :key="segment.key">
             <div
                 v-if="segment.type === 'html'"
@@ -408,6 +519,74 @@ watch(
 }
 .report-comment-content :deep(.report-icon-info) {
     color: #2563eb;
+}
+.report-comment-content :deep(.report-image-wrap) {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+}
+.report-comment-content :deep(.report-image-placeholder) {
+    display: none;
+}
+.report-comment-content :deep(.report-image-toggle) {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+    display: grid;
+    width: 1.5rem;
+    height: 1.5rem;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--background);
+    color: var(--muted-foreground);
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+.report-comment-content :deep(.report-image-toggle:hover) {
+    background: var(--muted);
+    color: var(--foreground);
+}
+.report-comment-content :deep(.report-image-icon-expand) {
+    display: none;
+}
+.report-comment-content :deep(.report-image-wrap[data-collapsed='true']) {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.25rem 0;
+    padding: 0.25rem 0.25rem 0.25rem 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: color-mix(in oklab, var(--muted) 40%, transparent);
+}
+.report-comment-content :deep(.report-image-wrap[data-collapsed='true'] > img) {
+    display: none;
+}
+.report-comment-content
+    :deep(.report-image-wrap[data-collapsed='true'] .report-image-placeholder) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+}
+.report-comment-content
+    :deep(.report-image-wrap[data-collapsed='true'] .report-image-toggle) {
+    position: static;
+    box-shadow: none;
+}
+.report-comment-content
+    :deep(.report-image-wrap[data-collapsed='true'] .report-image-icon-expand) {
+    display: block;
+}
+.report-comment-content
+    :deep(
+        .report-image-wrap[data-collapsed='true'] .report-image-icon-collapse
+    ) {
+    display: none;
 }
 .report-comment-content :deep(mark[style*='background-color']) {
     color: #0f172a;

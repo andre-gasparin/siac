@@ -718,6 +718,51 @@ defineExpose({
 
                 <hr class="border-border" />
 
+                <!-- Conteúdo do relatório -->
+                <div class="space-y-1">
+                    <div
+                        class="px-2 pb-1 text-[10.5px] font-bold tracking-wider text-muted-foreground uppercase"
+                    >
+                        Conteúdo do relatório
+                    </div>
+
+                    <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="preferences.showImages"
+                        data-test="toggle-show-images"
+                        class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2 text-left text-[12.5px] transition hover:bg-[var(--report-hover)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                        @click="
+                            updatePref('showImages', !preferences.showImages)
+                        "
+                    >
+                        <span class="font-medium text-foreground">
+                            Exibir imagens
+                        </span>
+
+                        <span
+                            aria-hidden="true"
+                            class="relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out"
+                            :class="
+                                preferences.showImages
+                                    ? 'bg-primary'
+                                    : 'bg-muted-foreground/30'
+                            "
+                        >
+                            <span
+                                class="pointer-events-none inline-block size-4 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out"
+                                :class="
+                                    preferences.showImages
+                                        ? 'translate-x-4 bg-primary-foreground'
+                                        : 'translate-x-0 bg-white dark:bg-foreground/90'
+                                "
+                            />
+                        </span>
+                    </button>
+                </div>
+
+                <hr class="border-border" />
+
                 <button
                     type="button"
                     data-test="reset-view-preferences"

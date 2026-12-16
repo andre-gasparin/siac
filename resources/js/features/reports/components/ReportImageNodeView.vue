@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { Trash2 } from '@lucide/vue';
+import {
+    ChevronDown,
+    ChevronUp,
+    Image as ImageIcon,
+    Trash2,
+} from '@lucide/vue';
 import { NodeViewWrapper } from '@tiptap/vue-3';
 import type { NodeViewProps } from '@tiptap/vue-3';
 import { computed, onBeforeUnmount, ref } from 'vue';
@@ -7,6 +12,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 const props = defineProps<NodeViewProps>();
 
 const isHovered = ref(false);
+const isCollapsed = ref(false);
 const isResizing = ref(false);
 const startX = ref(0);
 const startWidth = ref(0);
@@ -20,6 +26,11 @@ const presetSizes = ['25%', '50%', '75%', '100%'];
 
 function setPresetWidth(size: string) {
     props.updateAttributes({ width: size });
+}
+
+function toggleCollapse() {
+    isCollapsed.value = !isCollapsed.value;
+    isHovered.value = false;
 }
 
 function startResize(e: MouseEvent) {
@@ -68,10 +79,32 @@ onBeforeUnmount(() => {
                 selected || isResizing,
         }"
         data-report-image-node
+        :data-collapsed="isCollapsed ? 'true' : 'false'"
         @mouseenter="isHovered = true"
         @mouseleave="isHovered = false"
     >
-        <div class="relative inline-block max-w-full">
+        <div
+            v-if="isCollapsed"
+            class="inline-flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pr-1 pl-2.5 leading-normal select-none"
+            data-test="image-collapsed-placeholder"
+        >
+            <ImageIcon class="size-4 text-muted-foreground" />
+            <span class="text-xs font-medium text-muted-foreground">
+                Imagem
+            </span>
+            <button
+                type="button"
+                data-test="toggle-image-collapse"
+                title="Expandir imagem"
+                class="grid size-6 place-items-center rounded-md border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                @mousedown.stop
+                @click.stop="toggleCollapse"
+            >
+                <ChevronDown class="size-3.5" />
+            </button>
+        </div>
+
+        <div v-else class="relative inline-block max-w-full">
             <img
                 ref="imageEl"
                 :src="node.attrs.src"
@@ -122,6 +155,17 @@ onBeforeUnmount(() => {
                     <span class="sr-only">Excluir imagem</span>
                 </button>
             </div>
+
+            <button
+                type="button"
+                data-test="toggle-image-collapse"
+                title="Minimizar imagem"
+                class="absolute top-1.5 right-1.5 z-20 grid size-6 place-items-center rounded-md border border-border bg-background text-muted-foreground shadow-xs transition hover:bg-muted hover:text-foreground"
+                @mousedown.stop
+                @click.stop="toggleCollapse"
+            >
+                <ChevronUp class="size-3.5" />
+            </button>
 
             <!-- Alça interativa de arrasto no canto inferior direito -->
             <div

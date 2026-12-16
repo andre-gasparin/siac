@@ -936,6 +936,16 @@ test('report preview and inline preview match editor image vertical spacing', fu
 
     $editorMetrics = $page->script($measureScript('[data-test="report-editor-content"]'));
 
+    $imageToggle = '[data-test="report-editor-content"] [data-test="toggle-image-collapse"]';
+
+    $page->click($imageToggle)
+        ->assertPresent('[data-test="report-editor-content"] [data-test="image-collapsed-placeholder"]')
+        ->assertMissing('[data-test="report-editor-content"] [data-report-image-node] img')
+        ->assertPresent('[data-test="report-editor-content"] img.siac-marcador')
+        ->click($imageToggle)
+        ->assertPresent('[data-test="report-editor-content"] [data-report-image-node] img')
+        ->assertNoJavaScriptErrors();
+
     $page->navigate(route('reports.preview', [$team, $report]))
         ->assertPresent('.report-comment-content .report-rich-text img:not(.siac-marcador)')
         ->assertNoJavaScriptErrors();

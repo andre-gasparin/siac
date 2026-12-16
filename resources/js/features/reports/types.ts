@@ -249,6 +249,7 @@ export interface ViewPreferences {
     showTags: boolean;
     showMean: boolean;
     showCharts: boolean;
+    showImages: boolean;
 }
 
 export interface ReportShowItem {
