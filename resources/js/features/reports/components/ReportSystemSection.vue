@@ -88,6 +88,7 @@ const props = withDefaults(
         suggestionErrors?: Record<number, string>;
         isLateralMode?: boolean;
         hasNextSystem?: boolean;
+        hasNextCorrection?: boolean;
         displaySignal?: {
             seq: number;
             mode: 'editor' | 'both' | 'close';
@@ -103,6 +104,7 @@ const props = withDefaults(
         dataCountsBySystem: undefined,
         isLateralMode: false,
         hasNextSystem: false,
+        hasNextCorrection: false,
         displaySignal: null,
         focusSignal: null,
         suggestionErrors: () => ({}),
@@ -120,7 +122,11 @@ const emit = defineEmits<{
         dates?: { start_date: string; end_date: string },
     ];
     chart: [system: SystemSection, parameterId: number, type: 'line' | 'bar'];
-    resolveSuggestion: [suggestionId: number, decision: 'accept' | 'reject'];
+    resolveSuggestion: [
+        suggestionId: number,
+        decision: 'accept' | 'reject',
+        advanceToNextCorrection?: boolean,
+    ];
     editorSaved: [item?: ReportPhrase | null];
     advance: [];
     editingChange: [systemId: number, editing: boolean];
@@ -841,6 +847,15 @@ defineExpose({
                         :team-slug="currentTeam.slug"
                         :position="1"
                         :total="system.item!.suggestions.length"
+                        :can-advance="hasNextCorrection"
+                        @accept-and-next="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'accept',
+                                true,
+                            )
+                        "
                         @accept="
                             emit(
                                 'resolveSuggestion',
@@ -896,6 +911,15 @@ defineExpose({
                         :team-slug="currentTeam.slug"
                         :position="1"
                         :total="system.item!.suggestions.length"
+                        :can-advance="hasNextCorrection"
+                        @accept-and-next="
+                            emit(
+                                'resolveSuggestion',
+                                activeSuggestion.id,
+                                'accept',
+                                true,
+                            )
+                        "
                         @accept="
                             emit(
                                 'resolveSuggestion',

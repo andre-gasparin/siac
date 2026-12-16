@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PanelLeftClose, Search, X } from '@lucide/vue';
+import { PanelLeftClose, Search, TriangleAlert, X } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import {
     hasSavedReportComment,
@@ -14,6 +14,7 @@ interface NavSystemItem {
         show_data_results: boolean;
         comment?: string | null;
         parent_monitored_system_id?: number | null;
+        suggestions?: unknown[];
     } | null;
 }
 
@@ -52,6 +53,10 @@ function getChildrenFor(systemId: number): NavSystemItem[] {
     return props.allSystems.filter(
         (s) => s.item?.parent_monitored_system_id === systemId,
     );
+}
+
+function hasPendingCorrection(system: NavSystemItem): boolean {
+    return (system.item?.suggestions?.length ?? 0) > 0;
 }
 
 function getBlockStatus(system: NavSystemItem): ReportSystemStatus {
@@ -267,7 +272,7 @@ const totalVisibleSystems = computed(() =>
                     </span>
 
                     <span
-                        v-for="member in entry.members"
+                        v-for="(member, memberIndex) in entry.members"
                         :key="member.id"
                         class="flex items-start gap-2 text-[11px] leading-snug"
                         :class="[
@@ -290,6 +295,20 @@ const totalVisibleSystems = computed(() =>
                             "
                         />
                         <span class="min-w-0 flex-1">{{ member.name }}</span>
+                        <span
+                            v-if="
+                                memberIndex === 0 &&
+                                hasPendingCorrection(entry.system)
+                            "
+                            data-test="nav-pending-correction"
+                            title="Correção da IA pendente"
+                            class="mt-0.5 shrink-0 text-amber-500"
+                        >
+                            <TriangleAlert
+                                class="size-3.5"
+                                aria-label="Correção da IA pendente"
+                            />
+                        </span>
                     </span>
 
                     <span

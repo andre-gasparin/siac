@@ -113,3 +113,29 @@ test('plain text replacement matches whole words only', function () {
         ->toBe('agente tava ali e está bom')
         ->and($processor->replaceInPlainText('nada aqui', 'ta', 'está'))->toBeNull();
 });
+
+test('preview html marks removed and new words inside the original formatting', function () {
+    $processor = new ReportCommentTextProcessor;
+    $html = feedbackCommentHtml();
+
+    $preview = $processor->previewHtml($html, $processor->extractPlainText($html), feedbackCorrectedText());
+
+    expect($preview)->not->toBeNull()
+        ->and(substr_count($preview, '<p>'))->toBe(3)
+        ->and($preview)->toContain('data-report-icon="info">i</span> Olha<ins>,</ins> eu achei muito bom mesmo, <del>agente tava</del><ins>a gente estava</ins> precisando')
+        ->and($preview)->toContain('<em><span style="color: #e11d48">a usar vi que facilita bastante no dia a dia</span></em>')
+        ->and($preview)->toContain('<del>Unica</del><ins>A única</ins> coisa')
+        ->and($preview)->toContain('<strong>Fora</strong> isso<del> ta</del><ins>, está</ins> tudo')
+        ->and($preview)->toContain('Valeu <del>apena</del><ins>a pena</ins> demais!');
+});
+
+test('preview keeps each word in its own formatting when a change crosses marks', function () {
+    $processor = new ReportCommentTextProcessor;
+    $html = '<p>Os <strong>resultado</strong> está normal.</p>';
+
+    expect($processor->previewHtml($html, 'Os resultado está normal.', 'Os resultados estão normal.'))
+        ->toBe('<p>Os <strong><del>resultado</del><ins>resultados</ins></strong> <del>está</del><ins>estão</ins> normal.</p>')
+        ->and($processor->previewHtml(null, '', "Novo texto.\nSegunda linha."))
+        ->toBe('<p><ins>Novo texto.</ins></p><p><ins>Segunda linha.</ins></p>')
+        ->and($processor->previewHtml($html, 'texto inexistente', 'outro'))->toBeNull();
+});

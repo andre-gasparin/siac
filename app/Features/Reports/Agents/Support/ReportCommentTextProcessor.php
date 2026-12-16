@@ -364,18 +364,15 @@ class ReportCommentTextProcessor
 
         [$start, $length] = $bounds;
         $matchedText = mb_substr($flat['text'], $start, $length, 'UTF-8');
-        $hunks = $this->diff->hunks($matchedText, $this->normalizeSearchText($replacementText), mergeAdjacent: false);
-        $chars = [];
-
-        foreach ($pieces as $pieceIndex => $piece) {
-            if ($piece['type'] === 'text') {
-                $chars[$pieceIndex] = array_map(
-                    fn (string $char): array => ['char' => $char, 'deleted' => false, 'replace' => null, 'before' => '', 'after' => ''],
-                    $this->splitUtf8Chars($piece['text']),
-                );
-            }
-        }
-
+        $hunks = $this->hunksWithinPieces($flat, $start, $matchedText, $this->normalizeSearchText($replacementText));
+        /** @var array<int, array<int, true>> $deleted */
+        $deleted = [];
+        /** @var array<int, array<int, string>> $replacements */
+        $replacements = [];
+        /** @var array<int, array<int, string>> $insertBefore */
+        $insertBefore = [];
+        /** @var array<int, array<int, string>> $insertAfter */
+        $insertAfter = [];
         $touched = [];
 
         foreach ($hunks as $hunk) {
@@ -403,24 +400,84 @@ class ReportCommentTextProcessor
                 }
 
                 ['entry' => $entry, 'after' => $after] = $anchor;
-                $chars[$entry['piece']][$entry['charIndex']][$after ? 'after' : 'before'] .= $hunk['replacement'];
+
+                if ($after) {
+                    $insertAfter[$entry['piece']][$entry['charIndex']] = ($insertAfter[$entry['piece']][$entry['charIndex']] ?? '').$hunk['replacement'];
+                } else {
+                    $insertBefore[$entry['piece']][$entry['charIndex']] = ($insertBefore[$entry['piece']][$entry['charIndex']] ?? '').$hunk['replacement'];
+                }
+
                 $touched[$entry['piece']] = true;
 
                 continue;
             }
 
             foreach ($entries as $index => $entry) {
-                $chars[$entry['piece']][$entry['charIndex']]['deleted'] = true;
+                $deleted[$entry['piece']][$entry['charIndex']] = true;
 
                 if ($index === 0) {
-                    $chars[$entry['piece']][$entry['charIndex']]['replace'] = $hunk['replacement'];
+                    $replacements[$entry['piece']][$entry['charIndex']] = $hunk['replacement'];
                 }
 
                 $touched[$entry['piece']] = true;
             }
         }
 
-        return array_intersect_key($chars, $touched);
+        $plan = [];
+
+        foreach (array_keys($touched) as $pieceIndex) {
+            $piece = $pieces[$pieceIndex];
+            $plan[$pieceIndex] = [];
+
+            foreach ($this->splitUtf8Chars($piece['type'] === 'break' ? '' : $piece['text']) as $charIndex => $char) {
+                $plan[$pieceIndex][] = [
+                    'char' => $char,
+                    'deleted' => isset($deleted[$pieceIndex][$charIndex]),
+                    'replace' => $replacements[$pieceIndex][$charIndex] ?? null,
+                    'before' => $insertBefore[$pieceIndex][$charIndex] ?? '',
+                    'after' => $insertAfter[$pieceIndex][$charIndex] ?? '',
+                ];
+            }
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Uses readable grouped changes ("agente tava" → "a gente estava") when the
+     * whole group lives in one text piece, and the smallest word changes when it
+     * crosses formatting, so each word keeps its own marks.
+     *
+     * @param  array{text: string, charMap: list<array{piece: int, charIndex: int, editable: bool}|null>}  $flat
+     * @return list<array{start: int, length: int, original: string, replacement: string, deleted_words: int, inserted_words: int}>
+     */
+    private function hunksWithinPieces(array $flat, int $offset, string $matchedText, string $replacementText): array
+    {
+        $smallest = $this->diff->hunks($matchedText, $replacementText, mergeAdjacent: false);
+        $hunks = [];
+
+        foreach ($this->diff->hunks($matchedText, $replacementText) as $grouped) {
+            $pieces = [];
+
+            for ($position = $grouped['start']; $position < $grouped['start'] + $grouped['length']; $position++) {
+                $entry = $flat['charMap'][$offset + $position] ?? null;
+                $pieces[$entry === null ? 'break' : $entry['piece']] = true;
+            }
+
+            if (count($pieces) <= 1) {
+                $hunks[] = $grouped;
+
+                continue;
+            }
+
+            foreach ($smallest as $hunk) {
+                if ($hunk['start'] >= $grouped['start'] && $hunk['start'] + $hunk['length'] <= $grouped['start'] + $grouped['length']) {
+                    $hunks[] = $hunk;
+                }
+            }
+        }
+
+        return $hunks;
     }
 
     /**

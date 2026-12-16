@@ -34,6 +34,7 @@ import ReportSystemSection from '@/features/reports/components/ReportSystemSecti
 import ReportSystemsSidebarNav from '@/features/reports/components/ReportSystemsSidebarNav.vue';
 import { useReportDeliverySync } from '@/features/reports/composables/useReportDeliverySync';
 import { formatDateBr } from '@/features/reports/reportMetrics';
+import { findNextCorrectionSystemId } from '@/features/reports/suggestionNavigation';
 import type {
     ReportPhrase,
     ReportShowProps,
@@ -1180,7 +1181,11 @@ async function focusSystem(systemId: number, openSection = false) {
     await completeFocusSystem(systemId, openSection);
 }
 
-async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
+async function resolveSuggestion(
+    id: number,
+    decision: 'accept' | 'reject',
+    advanceToNextCorrection = false,
+) {
     if (resolvingSuggestions[id]) {
         return;
     }
@@ -1199,6 +1204,11 @@ async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
     ) {
         return;
     }
+
+    const nextCorrectionId =
+        advanceToNextCorrection && targetSection
+            ? nextCorrectionSystemId(targetSection.id)
+            : null;
 
     resolvingSuggestions[id] = true;
     delete suggestionErrors[id];
@@ -1259,6 +1269,10 @@ async function resolveSuggestion(id: number, decision: 'accept' | 'reject') {
         router.reload({
             only: ['systems', 'activities'],
         });
+
+        if (nextCorrectionId !== null) {
+            goToCorrectionSystem(nextCorrectionId);
+        }
     } catch {
         suggestionErrors[id] =
             'Erro de conexão ao processar a sugestão. Tente novamente.';
@@ -1323,6 +1337,37 @@ function handleEditorSaved(
     router.reload({
         only: ['systems', 'activities'],
     });
+}
+
+function nextCorrectionSystemId(fromSystemId: number | null): number | null {
+    return findNextCorrectionSystemId(sortedSections.value, fromSystemId);
+}
+
+const pendingCorrectionsCount = computed(
+    () =>
+        sortedSections.value.filter(
+            (section) => (section.item?.suggestions.length ?? 0) > 0,
+        ).length,
+);
+
+const nextCorrectionFromActive = computed(() =>
+    nextCorrectionSystemId(
+        layoutMode.value === 'lateral'
+            ? (activeLateralSystem.value?.id ?? null)
+            : activeNavSystemId.value,
+    ),
+);
+
+function goToCorrectionSystem(systemId: number, event?: MouseEvent): void {
+    if (layoutMode.value === 'lateral') {
+        selectLateralSystem(systemId, {
+            anchorEl: (event?.currentTarget as HTMLElement | null) ?? null,
+        });
+
+        return;
+    }
+
+    void focusSystem(systemId, true);
 }
 
 function hasNextSystem(systemId: number): boolean {
@@ -1634,6 +1679,27 @@ onUnmounted(() => {
                                 <span>Próximo</span>
                                 <ArrowRight class="size-3.5" />
                             </button>
+                            <button
+                                v-if="nextCorrectionFromActive !== null"
+                                type="button"
+                                data-test="lateral-next-correction"
+                                :title="`${pendingCorrectionsCount} sistema(s) com correção da IA pendente`"
+                                class="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40"
+                                @click="
+                                    goToCorrectionSystem(
+                                        nextCorrectionFromActive,
+                                        $event,
+                                    )
+                                "
+                            >
+                                <AlertTriangle class="size-3.5" />
+                                <span>Correção</span>
+                                <span
+                                    class="rounded-full bg-amber-200/80 px-1.5 text-[10px] leading-4 tabular-nums dark:bg-amber-800/60"
+                                    >{{ pendingCorrectionsCount }}</span
+                                >
+                                <ArrowRight class="size-3.5" />
+                            </button>
                         </div>
                     </div>
 
@@ -1673,6 +1739,10 @@ onUnmounted(() => {
                         :suggestion-errors="suggestionErrors"
                         :is-lateral-mode="true"
                         :has-next-system="hasNextSystem(activeLateralSystem.id)"
+                        :has-next-correction="
+                            nextCorrectionSystemId(activeLateralSystem.id) !==
+                            null
+                        "
                         :focus-signal="
                             focusSignals[activeLateralSystem.id] ?? null
                         "
@@ -1732,6 +1802,9 @@ onUnmounted(() => {
                         :resolving-suggestions="resolvingSuggestions"
                         :suggestion-errors="suggestionErrors"
                         :has-next-system="hasNextSystem(system.id)"
+                        :has-next-correction="
+                            nextCorrectionSystemId(system.id) !== null
+                        "
                         :display-signal="displaySignal"
                         :focus-signal="focusSignals[system.id] ?? null"
                         @group-target="handleGroupTarget"

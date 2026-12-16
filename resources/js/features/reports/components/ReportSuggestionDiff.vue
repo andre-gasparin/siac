@@ -18,10 +18,12 @@ const props = defineProps<{
     reason?: string | null;
     error?: string | null;
     resolving?: boolean;
+    canAdvance?: boolean;
 }>();
 
 const emit = defineEmits<{
     accept: [];
+    acceptAndNext: [];
     reject: [];
 }>();
 
@@ -156,6 +158,21 @@ const title = computed(() =>
                     class="mr-1 inline size-3 animate-spin"
                 />
                 <Check v-else class="mr-1 inline size-3" />Aprovar
+            </button>
+            <button
+                v-if="canAdvance"
+                type="button"
+                data-test="suggestion-accept-next"
+                class="rounded border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                :disabled="resolving"
+                @click="emit('acceptAndNext')"
+            >
+                <Loader2
+                    v-if="resolving"
+                    class="mr-1 inline size-3 animate-spin"
+                />
+                <Check v-else class="mr-1 inline size-3" />Aceitar e ir para
+                próxima
             </button>
             <button
                 type="button"

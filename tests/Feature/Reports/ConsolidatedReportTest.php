@@ -1805,7 +1805,18 @@ test('proofreading combines repeated corrections into one suggestion that keeps 
         ->assertJsonPath('count', 1);
 
     expect(collect($response->json('suggestions.0.diff'))->where('type', 'delete')->pluck('text')->all())
-        ->toContain('agente tava', 'Unica', 'apena');
+        ->toContain('agente tava', 'Unica', 'apena')
+        ->and($response->json('suggestions.0.preview_html'))
+        ->toContain('<del>agente tava</del><ins>a gente estava</ins>')
+        ->toContain('<strong>Fora</strong> isso<del> ta</del><ins>, está</ins>');
+
+    $this->actingAs($this->admin)
+        ->get(route('reports.show', [$this->team, $report]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where(
+            'systems.0.item.suggestions.0.preview_html',
+            fn (?string $html): bool => str_contains((string) $html, '<del>Unica</del><ins>A única</ins>'),
+        ));
 
     $suggestion = ReportSuggestion::query()->sole();
 
