@@ -129,7 +129,7 @@ onUnmounted(() => {
                     <span
                         :class="
                             props.inHeader
-                                ? 'max-w-[120px] truncate font-medium'
+                                ? 'max-w-[220px] truncate font-medium'
                                 : 'truncate font-semibold'
                         "
                     >

@@ -16,7 +16,6 @@ import AppLogo from '@/app/components/AppLogo.vue';
 import AppLogoIcon from '@/app/components/AppLogoIcon.vue';
 import NavMain from '@/app/components/NavMain.vue';
 import NavUser from '@/app/components/NavUser.vue';
-import TeamSwitcher from '@/features/teams/components/TeamSwitcher.vue';
 import { dashboard } from '@/routes';
 import { index as calculationsIndex } from '@/routes/calculations';
 import { index as dataEntryIndex } from '@/routes/data-entry';
@@ -159,11 +158,6 @@ const mainNavItems = computed<NavItem[]>(() => {
                             />
                         </Link>
                     </SidebarMenuButton>
-                </SidebarMenuItem>
-            </SidebarMenu>
-            <SidebarMenu>
-                <SidebarMenuItem>
-                    <TeamSwitcher />
                 </SidebarMenuItem>
             </SidebarMenu>
         </SidebarHeader>
