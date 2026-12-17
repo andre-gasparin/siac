@@ -99,12 +99,22 @@ export const ParameterReference = Node.create({
     },
 });
 
-export const ReportChart = Node.create({
+export interface ReportChartOptions {
+    getReportDate: () => string;
+}
+
+export const ReportChart = Node.create<ReportChartOptions>({
     name: 'reportChart',
     group: 'block',
     atom: true,
     selectable: true,
     draggable: true,
+
+    addOptions() {
+        return {
+            getReportDate: () => '',
+        };
+    },
 
     addAttributes() {
         return {

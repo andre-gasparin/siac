@@ -12,6 +12,7 @@ import {
 import { NodeViewWrapper } from '@tiptap/vue-3';
 import type { NodeViewProps } from '@tiptap/vue-3';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import ReportChartPeriodPopover from '@/features/reports/components/ReportChartPeriodPopover.vue';
 import { data as chartDataRoute } from '@/routes/reports/charts';
 import EChartRenderer from '@/shared/components/charts/EChartRenderer.vue';
 import type { ChartSeries } from '@/shared/components/charts/EChartRenderer.vue';
@@ -22,6 +23,15 @@ const isLoading = ref(false);
 const isCollapsed = ref(true);
 const hasLoaded = ref(false);
 const docVersion = ref(0);
+
+const reportDateReference = computed(() => {
+    const options = props.extension?.options as
+        { getReportDate?: () => string } | undefined;
+
+    return typeof options?.getReportDate === 'function'
+        ? options.getReportDate()
+        : '';
+});
 
 function formatBrazilianDate(value: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -98,6 +108,33 @@ function moveNode(direction: -1 | 1) {
     }
 
     view.dispatch(tr.scrollIntoView());
+}
+
+function handlePeriodSelect(payload: {
+    chartId: string;
+    startDate: string;
+    endDate: string;
+}) {
+    const samePeriod =
+        props.node.attrs.startDate === payload.startDate &&
+        props.node.attrs.endDate === payload.endDate;
+
+    if (!samePeriod) {
+        props.updateAttributes({
+            startDate: payload.startDate,
+            endDate: payload.endDate,
+        });
+    }
+
+    if (isCollapsed.value) {
+        hasLoaded.value = false;
+
+        return;
+    }
+
+    if (samePeriod) {
+        void load();
+    }
 }
 
 function requestEdit(event: MouseEvent) {
@@ -275,6 +312,16 @@ onBeforeUnmount(() => {
                     <ChevronDown v-if="isCollapsed" class="size-3.5" />
                     <ChevronUp v-else class="size-3.5" />
                 </button>
+
+                <ReportChartPeriodPopover
+                    v-if="node.attrs.series?.length"
+                    :chart-id="String(node.attrs.id || '')"
+                    :start-date="String(node.attrs.startDate || '')"
+                    :end-date="String(node.attrs.endDate || '')"
+                    :report-date-reference="reportDateReference"
+                    :is-updating="isLoading"
+                    @select="handlePeriodSelect"
+                />
 
                 <button
                     type="button"

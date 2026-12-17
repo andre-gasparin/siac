@@ -228,7 +228,9 @@ const editor = useEditor({
         ResizableImage.configure({ allowBase64: true }),
         ReportIcon,
         ParameterReference,
-        ReportChart,
+        ReportChart.configure({
+            getReportDate: () => reportDate.value,
+        }),
     ],
     content: '<p></p>',
     editorProps: {
