@@ -54,11 +54,64 @@ class SpreadsheetImportController extends Controller
             ->orderBy('name')
             ->get(['id', 'team_id', 'name', 'description', 'config']);
 
+        $historySearch = $request->string('history_search')->trim()->value();
+        $rawHistoryStatus = $request->string('history_status')->trim()->value();
+        $historyStatus = in_array($rawHistoryStatus, ['completed', 'reverted', 'failed'], true)
+            ? $rawHistoryStatus
+            : 'all';
+
+        $batchesTotal = SpreadsheetImportBatch::query()
+            ->whereIn('team_id', $scopedTeamIds)
+            ->count();
+
         $batches = SpreadsheetImportBatch::query()
             ->whereIn('team_id', $scopedTeamIds)
+            ->when(
+                $historyStatus !== 'all',
+                fn ($query) => $query->where('status', $historyStatus),
+            )
+            ->when($historySearch !== '', function ($query) use ($historySearch): void {
+                $search = "%{$historySearch}%";
+                $normalizedDate = $this->normalizeBrazilianDateSearch($historySearch);
+
+                $query->where(function ($subQuery) use ($search, $normalizedDate): void {
+                    $subQuery
+                        ->where('file_name', 'like', $search)
+                        ->orWhere('reference_date', 'like', $search)
+                        ->orWhere('created_at', 'like', $search)
+                        ->orWhereHas('template', fn ($q) => $q->where('name', 'like', $search))
+                        ->orWhereHas('user', fn ($q) => $q->where('name', 'like', $search))
+                        ->orWhereHas('team', fn ($q) => $q->where('name', 'like', $search));
+
+                    if ($normalizedDate !== null) {
+                        $dateLike = "%{$normalizedDate}%";
+                        $subQuery
+                            ->orWhere('reference_date', 'like', $dateLike)
+                            ->orWhere('created_at', 'like', $dateLike);
+                    }
+                });
+            })
             ->with(['team:id,name,slug', 'user:id,name', 'template:id,name', 'revertedBy:id,name'])
             ->latest()
-            ->paginate(15, ['*'], 'batches_page')
+            ->latest('id')
+            ->paginate(
+                15,
+                [
+                    'id',
+                    'team_id',
+                    'user_id',
+                    'spreadsheet_template_id',
+                    'file_name',
+                    'file_path',
+                    'reference_date',
+                    'status',
+                    'saved_values_count',
+                    'reverted_at',
+                    'reverted_by',
+                    'created_at',
+                ],
+                'batches_page',
+            )
             ->withQueryString();
 
         $pendingConfirmations = SpreadsheetEmailInboxItem::query()
@@ -91,6 +144,11 @@ class SpreadsheetImportController extends Controller
         return Inertia::render('SpreadsheetImports/Index', [
             'templates' => $templates,
             'batches' => $batches,
+            'batchesTotal' => $batchesTotal,
+            'historyFilters' => [
+                'search' => $historySearch,
+                'status' => $historyStatus,
+            ],
             'pendingConfirmations' => $pendingConfirmations,
             'queueItems' => $queueItems,
             'pendingCount' => $pendingCount,
@@ -351,5 +409,29 @@ class SpreadsheetImportController extends Controller
         }
 
         return $items;
+    }
+
+    /**
+     * Convert Brazilian date fragments (dd/mm/yyyy, mm/yyyy, dd/mm) to ISO fragments for SQL LIKE matching.
+     */
+    private function normalizeBrazilianDateSearch(string $term): ?string
+    {
+        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}))?$/', $term, $matches) === 1) {
+            $isoDate = "{$matches[3]}-{$matches[2]}-{$matches[1]}";
+
+            return isset($matches[4])
+                ? "{$isoDate} {$matches[4]}"
+                : $isoDate;
+        }
+
+        if (preg_match('/^(\d{2})\/(\d{4})$/', $term, $matches) === 1) {
+            return "{$matches[2]}-{$matches[1]}";
+        }
+
+        if (preg_match('/^(\d{2})\/(\d{2})$/', $term, $matches) === 1) {
+            return "-{$matches[2]}-{$matches[1]}";
+        }
+
+        return null;
     }
 }

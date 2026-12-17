@@ -13,14 +13,16 @@ import {
     Sliders,
     UploadCloud,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import ImportHistoryTable from '@/features/spreadsheet-imports/components/ImportHistoryTable.vue';
 import ImportPreviewDialog from '@/features/spreadsheet-imports/components/ImportPreviewDialog.vue';
 import ImportQueueTable from '@/features/spreadsheet-imports/components/ImportQueueTable.vue';
 import PendingConfirmationsTable from '@/features/spreadsheet-imports/components/PendingConfirmationsTable.vue';
 import type {
+    HistoryFilters,
     ImportQueueItem,
+    PaginatedResponse,
     PendingConfirmationItem,
     PreviewResponse,
     SpreadsheetImportBatchItem,
@@ -60,27 +62,11 @@ import type { Team } from '@/shared/types';
 
 const props = defineProps<{
     templates: SpreadsheetTemplateItem[];
-    batches: {
-        data: SpreadsheetImportBatchItem[];
-        current_page: number;
-        last_page: number;
-        total: number;
-        links: Array<{ url: string | null; label: string; active: boolean }>;
-    };
-    pendingConfirmations: {
-        data: PendingConfirmationItem[];
-        current_page: number;
-        last_page: number;
-        total: number;
-        links: Array<{ url: string | null; label: string; active: boolean }>;
-    };
-    queueItems: {
-        data: ImportQueueItem[];
-        current_page: number;
-        last_page: number;
-        total: number;
-        links: Array<{ url: string | null; label: string; active: boolean }>;
-    };
+    batches: PaginatedResponse<SpreadsheetImportBatchItem>;
+    batchesTotal?: number;
+    historyFilters?: HistoryFilters;
+    pendingConfirmations: PaginatedResponse<PendingConfirmationItem>;
+    queueItems: PaginatedResponse<ImportQueueItem>;
     pendingCount: number;
     queueActiveCount: number;
     currentTeam: Team;
@@ -101,10 +87,49 @@ setLayoutProps({
     ],
 });
 
-const activeTab = ref<'upload' | 'pending' | 'queue' | 'history'>('upload');
+function detectInitialTab(): 'upload' | 'pending' | 'queue' | 'history' {
+    if (
+        (props.historyFilters?.search ?? '') !== '' ||
+        (props.historyFilters?.status ?? 'all') !== 'all' ||
+        props.batches.current_page > 1
+    ) {
+        return 'history';
+    }
+
+    if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+
+        if (
+            params.has('batches_page') ||
+            params.has('history_search') ||
+            params.has('history_status')
+        ) {
+            return 'history';
+        }
+    }
+
+    return 'upload';
+}
+
+const activeTab = ref<'upload' | 'pending' | 'queue' | 'history'>(
+    detectInitialTab(),
+);
 
 // Company Filter State
 const selectedTeamFilter = ref<string>(props.selectedTeamId || 'all');
+
+// History Filter & Pagination State
+const historySearch = ref<string>(props.historyFilters?.search ?? '');
+const historyStatus = ref<string>(props.historyFilters?.status ?? 'all');
+const isLoadingHistory = ref(false);
+
+watch(
+    () => props.historyFilters,
+    (filters) => {
+        historySearch.value = filters?.search ?? '';
+        historyStatus.value = filters?.status ?? 'all';
+    },
+);
 
 const isGlobalView = computed(() => {
     return (
@@ -127,15 +152,113 @@ const currentEffectiveTeam = computed(() => {
     return props.currentTeam;
 });
 
+function buildHistoryQuery(options?: {
+    teamId?: string;
+    search?: string;
+    status?: string;
+    page?: number;
+}): Record<string, string | number> {
+    const teamId = options?.teamId ?? selectedTeamFilter.value;
+    const search = (options?.search ?? historySearch.value).trim();
+    const status = options?.status ?? historyStatus.value;
+    const page = options?.page ?? 1;
+
+    const query: Record<string, string | number> = {};
+
+    if (teamId && teamId !== 'all') {
+        query.filter_team_id = teamId;
+    }
+
+    if (search !== '') {
+        query.history_search = search;
+    }
+
+    if (status && status !== 'all') {
+        query.history_status = status;
+    }
+
+    if (page > 1) {
+        query.batches_page = page;
+    }
+
+    return query;
+}
+
+function visitHistory(
+    options: { search?: string; status?: string; page?: number },
+    replace = true,
+) {
+    if (options.search !== undefined) {
+        historySearch.value = options.search;
+    }
+
+    if (options.status !== undefined) {
+        historyStatus.value = options.status;
+    }
+
+    const url = spreadsheetImportsIndex.url(
+        {
+            current_team: props.currentTeam.slug,
+        },
+        {
+            query: buildHistoryQuery(options),
+        },
+    );
+
+    router.get(
+        url,
+        {},
+        {
+            only: ['batches', 'batchesTotal', 'historyFilters'],
+            preserveState: true,
+            preserveScroll: true,
+            replace,
+            onStart: () => {
+                isLoadingHistory.value = true;
+            },
+            onFinish: () => {
+                isLoadingHistory.value = false;
+            },
+        },
+    );
+}
+
+function handleHistorySearch(search: string) {
+    visitHistory({ search, page: 1 }, true);
+}
+
+function handleHistoryStatusChange(status: string) {
+    visitHistory({ status, page: 1 }, true);
+}
+
+function handleHistoryPageChange(page: number) {
+    visitHistory({ page }, false);
+}
+
+function handleHistoryClearFilters() {
+    visitHistory({ search: '', status: 'all', page: 1 }, true);
+}
+
 function onTeamFilterChange(newTeamId: string) {
     selectedTeamFilter.value = newTeamId;
+    const query = buildHistoryQuery({
+        teamId: newTeamId,
+        page: 1,
+    });
+
     router.get(
-        spreadsheetImportsIndex.url({
-            current_team: props.currentTeam.slug,
-        }),
-        {
-            filter_team_id: newTeamId,
-        },
+        spreadsheetImportsIndex.url(
+            {
+                current_team: props.currentTeam.slug,
+            },
+            {
+                query: {
+                    ...query,
+                    filter_team_id: newTeamId,
+                },
+            },
+        ),
+        {},
         {
             preserveState: true,
             preserveScroll: true,
@@ -363,7 +486,7 @@ async function handleConfirmImport() {
             }
 
             activeTab.value = 'history';
-            router.reload({ only: ['batches'] });
+            router.reload({ only: ['batches', 'batchesTotal'] });
         } else {
             toast.error(res.message || 'Erro ao efetivar importação.');
         }
@@ -715,7 +838,7 @@ async function handleRevertBatch(batchId: number) {
 
         if (res.success) {
             toast.success(res.message || 'Lote revertido com sucesso!');
-            router.reload({ only: ['batches'] });
+            router.reload({ only: ['batches', 'batchesTotal'] });
         } else {
             toast.error(res.message || 'Erro ao reverter lote.');
         }
@@ -881,10 +1004,10 @@ async function handleRevertBatch(batchId: number) {
                 <History class="h-4 w-4" />
                 <span>Histórico & Auditoria</span>
                 <span
-                    v-if="batches.total > 0"
+                    v-if="(batchesTotal ?? batches.total) > 0"
                     class="rounded-full bg-muted px-2 py-0.5 text-xs"
                 >
-                    {{ batches.total }}
+                    {{ batchesTotal ?? batches.total }}
                 </span>
             </button>
         </div>
@@ -1208,7 +1331,14 @@ async function handleRevertBatch(batchId: number) {
                 :is-reverting="isReverting"
                 :current-team-slug="currentTeam.slug"
                 :show-team-column="isGlobalView"
+                :search="historySearch"
+                :status="historyStatus"
+                :is-loading="isLoadingHistory"
                 @revert="handleRevertBatch"
+                @search="handleHistorySearch"
+                @status-change="handleHistoryStatusChange"
+                @page-change="handleHistoryPageChange"
+                @clear-filters="handleHistoryClearFilters"
             />
         </div>
 

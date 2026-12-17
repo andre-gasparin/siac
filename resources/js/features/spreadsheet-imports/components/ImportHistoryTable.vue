@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import {
     AlertCircle,
+    ChevronLeft,
+    ChevronRight,
     Download,
     Eye,
     FileSpreadsheet,
+    RefreshCw,
     RotateCcw,
+    Search,
+    X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import ImportBatchDetailsDialog from '@/features/spreadsheet-imports/components/ImportBatchDetailsDialog.vue';
 import type {
@@ -22,6 +27,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/shared/components/ui/dialog';
+import { Input } from '@/shared/components/ui/input';
 import {
     formatBrazilianDate,
     formatBrazilianDateTime,
@@ -34,6 +40,9 @@ const props = withDefaults(
                   data: SpreadsheetImportBatchItem[];
                   current_page?: number;
                   last_page?: number;
+                  per_page?: number;
+                  from?: number | null;
+                  to?: number | null;
                   total?: number;
                   links?: Array<{
                       url: string | null;
@@ -45,10 +54,16 @@ const props = withDefaults(
         isReverting: boolean;
         currentTeamSlug?: string;
         showTeamColumn?: boolean;
+        search?: string;
+        status?: string;
+        isLoading?: boolean;
     }>(),
     {
         currentTeamSlug: '',
         showTeamColumn: false,
+        search: '',
+        status: 'all',
+        isLoading: false,
     },
 );
 
@@ -60,9 +75,153 @@ const batchList = computed<SpreadsheetImportBatchItem[]>(() => {
     return props.batches?.data ?? [];
 });
 
+const currentPage = computed(() =>
+    Array.isArray(props.batches) ? 1 : (props.batches?.current_page ?? 1),
+);
+
+const lastPage = computed(() =>
+    Array.isArray(props.batches) ? 1 : (props.batches?.last_page ?? 1),
+);
+
+const totalItems = computed(() =>
+    Array.isArray(props.batches)
+        ? props.batches.length
+        : (props.batches?.total ?? batchList.value.length),
+);
+
+const rangeFrom = computed(() => {
+    if (Array.isArray(props.batches)) {
+        return batchList.value.length > 0 ? 1 : 0;
+    }
+
+    return props.batches?.from ?? (batchList.value.length > 0 ? 1 : 0);
+});
+
+const rangeTo = computed(() => {
+    if (Array.isArray(props.batches)) {
+        return batchList.value.length;
+    }
+
+    return props.batches?.to ?? batchList.value.length;
+});
+
+const hasActiveFilters = computed(
+    () => props.search.trim() !== '' || props.status !== 'all',
+);
+
+const visiblePages = computed<Array<number | 'ellipsis'>>(() => {
+    const total = lastPage.value;
+    const current = currentPage.value;
+
+    if (total <= 7) {
+        return Array.from({ length: total }, (_, idx) => idx + 1);
+    }
+
+    const pages: Array<number | 'ellipsis'> = [1];
+
+    let start = Math.max(2, current - 1);
+    let end = Math.min(total - 1, current + 1);
+
+    if (current <= 3) {
+        start = 2;
+        end = 4;
+    } else if (current >= total - 2) {
+        start = total - 3;
+        end = total - 1;
+    }
+
+    if (start > 2) {
+        pages.push('ellipsis');
+    }
+
+    for (let page = start; page <= end; page++) {
+        pages.push(page);
+    }
+
+    if (end < total - 1) {
+        pages.push('ellipsis');
+    }
+
+    pages.push(total);
+
+    return pages;
+});
+
 const emit = defineEmits<{
     (e: 'revert', batchId: number): void;
+    (e: 'search', value: string): void;
+    (e: 'status-change', value: string): void;
+    (e: 'page-change', page: number): void;
+    (e: 'clear-filters'): void;
 }>();
+
+const searchInput = ref(props.search);
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+    () => props.search,
+    (newSearch) => {
+        if (newSearch !== searchInput.value) {
+            searchInput.value = newSearch;
+        }
+    },
+);
+
+onBeforeUnmount(() => {
+    if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+    }
+});
+
+function handleSearchInput(value: string | number) {
+    const text = String(value);
+    searchInput.value = text;
+
+    if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+    }
+
+    searchDebounceTimer = setTimeout(() => {
+        emit('search', text.trim());
+    }, 300);
+}
+
+function submitSearchImmediately() {
+    if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+    }
+
+    emit('search', searchInput.value.trim());
+}
+
+function clearSearchInput() {
+    if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+    }
+
+    searchInput.value = '';
+    emit('search', '');
+}
+
+function handleStatusChange(event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    emit('status-change', value);
+}
+
+function goToPage(page: number) {
+    if (
+        props.isLoading ||
+        page < 1 ||
+        page > lastPage.value ||
+        page === currentPage.value
+    ) {
+        return;
+    }
+
+    emit('page-change', page);
+}
 
 const batchToRevert = ref<SpreadsheetImportBatchItem | null>(null);
 const isConfirmOpen = ref(false);
@@ -133,141 +292,299 @@ async function openDetailsDialog(batch: SpreadsheetImportBatchItem) {
 
 <template>
     <div class="space-y-4">
-        <div class="rounded-lg border bg-card">
-            <table class="w-full border-collapse text-left text-xs">
-                <thead
-                    class="bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+        <!-- Search and Filter Toolbar -->
+        <div
+            class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+            <div class="relative flex-1 sm:max-w-md">
+                <Search
+                    class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                    :model-value="searchInput"
+                    type="text"
+                    placeholder="Buscar por arquivo, modelo, operador ou data (dd/mm/aaaa)..."
+                    class="h-9 pr-8 pl-9 text-xs"
+                    @update:model-value="handleSearchInput"
+                    @keydown.enter.prevent="submitSearchImmediately"
+                />
+                <button
+                    v-if="searchInput"
+                    type="button"
+                    class="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                    title="Limpar busca"
+                    @click="clearSearchInput"
                 >
-                    <tr>
-                        <th class="border-b p-3">Data / Hora Importação</th>
-                        <th v-if="showTeamColumn" class="border-b p-3">
-                            Empresa
-                        </th>
-                        <th class="border-b p-3">Arquivo</th>
-                        <th class="border-b p-3">Modelo Utilizado</th>
-                        <th class="border-b p-3">Operador</th>
-                        <th class="border-b p-3 text-center">Data Ref.</th>
-                        <th class="border-b p-3 text-center">Medições</th>
-                        <th class="border-b p-3 text-center">Status</th>
-                        <th class="border-b p-3 text-right">Ações</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-border">
-                    <tr
-                        v-for="batch in batchList"
-                        :key="batch.id"
-                        class="transition-colors hover:bg-muted/20"
+                    <X class="h-3.5 w-3.5" />
+                </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <select
+                    :value="status"
+                    aria-label="Filtrar por status"
+                    class="h-9 rounded-md border border-input bg-background px-3 text-xs font-medium shadow-xs focus:ring-1 focus:ring-ring focus:outline-none"
+                    @change="handleStatusChange"
+                >
+                    <option value="all">Todos os status</option>
+                    <option value="completed">Concluído</option>
+                    <option value="reverted">Revertido</option>
+                    <option value="failed">Falhou</option>
+                </select>
+
+                <Button
+                    v-if="hasActiveFilters"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-9 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    :disabled="isLoading"
+                    @click="emit('clear-filters')"
+                >
+                    <X class="h-3.5 w-3.5" />
+                    Limpar filtros
+                </Button>
+
+                <span
+                    v-if="isLoading"
+                    class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                    <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                    Carregando...
+                </span>
+            </div>
+        </div>
+
+        <div
+            :class="[
+                'overflow-hidden rounded-lg border bg-card transition-opacity',
+                isLoading ? 'opacity-70' : '',
+            ]"
+        >
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-left text-xs">
+                    <thead
+                        class="bg-muted/50 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
                     >
-                        <td class="p-3 text-muted-foreground tabular-nums">
-                            {{ formatBrazilianDateTime(batch.created_at) }}
-                        </td>
-                        <td v-if="showTeamColumn" class="p-3">
-                            <span
-                                class="inline-flex rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
-                            >
-                                {{ batch.team?.name || '-' }}
-                            </span>
-                        </td>
-                        <td class="p-3 font-medium text-foreground">
-                            <div class="flex items-center gap-1.5">
-                                <a
-                                    v-if="batch.file_path"
-                                    :href="getDownloadUrl(batch)"
-                                    download
-                                    class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                                    :title="`Clique para baixar: ${batch.file_name}`"
+                        <tr>
+                            <th class="border-b p-3">Data / Hora Importação</th>
+                            <th v-if="showTeamColumn" class="border-b p-3">
+                                Empresa
+                            </th>
+                            <th class="border-b p-3">Arquivo</th>
+                            <th class="border-b p-3">Modelo Utilizado</th>
+                            <th class="border-b p-3">Operador</th>
+                            <th class="border-b p-3 text-center">Data Ref.</th>
+                            <th class="border-b p-3 text-center">Medições</th>
+                            <th class="border-b p-3 text-center">Status</th>
+                            <th class="border-b p-3 text-right">Ações</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-border">
+                        <tr
+                            v-for="batch in batchList"
+                            :key="batch.id"
+                            class="transition-colors hover:bg-muted/20"
+                        >
+                            <td class="p-3 text-muted-foreground tabular-nums">
+                                {{ formatBrazilianDateTime(batch.created_at) }}
+                            </td>
+                            <td v-if="showTeamColumn" class="p-3">
+                                <span
+                                    class="inline-flex rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
                                 >
-                                    <FileSpreadsheet
-                                        class="h-3.5 w-3.5 text-primary/80"
-                                    />
-                                    <span>{{ batch.file_name }}</span>
-                                    <Download
-                                        class="h-3 w-3 text-muted-foreground hover:text-primary"
-                                    />
-                                </a>
+                                    {{ batch.team?.name || '-' }}
+                                </span>
+                            </td>
+                            <td class="p-3 font-medium text-foreground">
+                                <div class="flex items-center gap-1.5">
+                                    <a
+                                        v-if="batch.file_path"
+                                        :href="getDownloadUrl(batch)"
+                                        download
+                                        class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                                        :title="`Clique para baixar: ${batch.file_name}`"
+                                    >
+                                        <FileSpreadsheet
+                                            class="h-3.5 w-3.5 text-primary/80"
+                                        />
+                                        <span>{{ batch.file_name }}</span>
+                                        <Download
+                                            class="h-3 w-3 text-muted-foreground hover:text-primary"
+                                        />
+                                    </a>
+                                    <span
+                                        v-else
+                                        class="text-foreground"
+                                        :title="'Arquivo físico original não disponível'"
+                                    >
+                                        {{ batch.file_name }}
+                                    </span>
+                                </div>
+                            </td>
+                            <td class="p-3 text-muted-foreground">
+                                {{ batch.template?.name || 'Modelo removido' }}
+                            </td>
+                            <td class="p-3 text-muted-foreground">
+                                {{ batch.user?.name || '-' }}
+                            </td>
+                            <td
+                                class="p-3 text-center text-muted-foreground tabular-nums"
+                            >
+                                {{ formatBrazilianDate(batch.reference_date) }}
+                            </td>
+                            <td
+                                class="p-3 text-center font-bold text-foreground tabular-nums"
+                            >
+                                {{ batch.saved_values_count }}
+                            </td>
+                            <td class="p-3 text-center">
+                                <span
+                                    v-if="batch.status === 'completed'"
+                                    class="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                                >
+                                    Concluído
+                                </span>
+                                <span
+                                    v-else-if="batch.status === 'reverted'"
+                                    class="inline-flex items-center rounded-full bg-zinc-500/15 px-2.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:text-zinc-400"
+                                    :title="`Revertido por ${batch.reverted_by?.name ?? ''} em ${formatBrazilianDateTime(batch.reverted_at)}`"
+                                >
+                                    Revertido
+                                </span>
                                 <span
                                     v-else
-                                    class="text-foreground"
-                                    :title="'Arquivo físico original não disponível'"
+                                    class="inline-flex items-center rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-medium text-rose-700 dark:text-rose-400"
                                 >
-                                    {{ batch.file_name }}
+                                    Falhou
                                 </span>
-                            </div>
-                        </td>
-                        <td class="p-3 text-muted-foreground">
-                            {{ batch.template?.name || 'Modelo removido' }}
-                        </td>
-                        <td class="p-3 text-muted-foreground">
-                            {{ batch.user?.name || '-' }}
-                        </td>
-                        <td
-                            class="p-3 text-center text-muted-foreground tabular-nums"
-                        >
-                            {{ formatBrazilianDate(batch.reference_date) }}
-                        </td>
-                        <td
-                            class="p-3 text-center font-bold text-foreground tabular-nums"
-                        >
-                            {{ batch.saved_values_count }}
-                        </td>
-                        <td class="p-3 text-center">
-                            <span
-                                v-if="batch.status === 'completed'"
-                                class="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
-                            >
-                                Concluído
-                            </span>
-                            <span
-                                v-else-if="batch.status === 'reverted'"
-                                class="inline-flex items-center rounded-full bg-zinc-500/15 px-2.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:text-zinc-400"
-                                :title="`Revertido por ${batch.reverted_by?.name ?? ''} em ${formatBrazilianDateTime(batch.reverted_at)}`"
-                            >
-                                Revertido
-                            </span>
-                            <span
-                                v-else
-                                class="inline-flex items-center rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-medium text-rose-700 dark:text-rose-400"
-                            >
-                                Falhou
-                            </span>
-                        </td>
-                        <td class="p-3 text-right">
-                            <div class="flex items-center justify-end gap-1.5">
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    class="h-7 px-2 text-xs"
-                                    title="Visualizar medições importadas"
-                                    @click="openDetailsDialog(batch)"
+                            </td>
+                            <td class="p-3 text-right">
+                                <div
+                                    class="flex items-center justify-end gap-1.5"
                                 >
-                                    <Eye class="mr-1 h-3 w-3" />
-                                    Ver Dados
-                                </Button>
-                                <Button
-                                    v-if="batch.status === 'completed'"
-                                    variant="outline"
-                                    size="sm"
-                                    class="h-7 text-xs text-destructive hover:bg-destructive hover:text-destructive-foreground"
-                                    :disabled="isReverting"
-                                    @click="openRevertDialog(batch)"
-                                >
-                                    <RotateCcw class="mr-1 h-3 w-3" />
-                                    Reverter
-                                </Button>
-                            </div>
-                        </td>
-                    </tr>
-                    <tr v-if="batchList.length === 0">
-                        <td
-                            :colspan="showTeamColumn ? 9 : 8"
-                            class="p-8 text-center text-muted-foreground"
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        class="h-7 px-2 text-xs"
+                                        title="Visualizar medições importadas"
+                                        @click="openDetailsDialog(batch)"
+                                    >
+                                        <Eye class="mr-1 h-3 w-3" />
+                                        Ver Dados
+                                    </Button>
+                                    <Button
+                                        v-if="batch.status === 'completed'"
+                                        variant="outline"
+                                        size="sm"
+                                        class="h-7 text-xs text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                                        :disabled="isReverting"
+                                        @click="openRevertDialog(batch)"
+                                    >
+                                        <RotateCcw class="mr-1 h-3 w-3" />
+                                        Reverter
+                                    </Button>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr v-if="batchList.length === 0">
+                            <td
+                                :colspan="showTeamColumn ? 9 : 8"
+                                class="p-8 text-center text-muted-foreground"
+                            >
+                                <div class="flex flex-col items-center gap-2">
+                                    <span>
+                                        {{
+                                            hasActiveFilters
+                                                ? 'Nenhum envio encontrado para os filtros aplicados.'
+                                                : 'Nenhum histórico de importação encontrado para esta seleção.'
+                                        }}
+                                    </span>
+                                    <Button
+                                        v-if="hasActiveFilters"
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        class="h-7 text-xs"
+                                        @click="emit('clear-filters')"
+                                    >
+                                        Limpar busca e filtros
+                                    </Button>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Pagination Footer -->
+            <div
+                v-if="totalItems > 0"
+                class="flex flex-col gap-3 border-t bg-muted/20 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+            >
+                <div class="text-muted-foreground tabular-nums">
+                    Mostrando
+                    <strong class="text-foreground">{{ rangeFrom }}</strong
+                    >–<strong class="text-foreground">{{ rangeTo }}</strong>
+                    de
+                    <strong class="text-foreground">{{ totalItems }}</strong>
+                    {{ totalItems === 1 ? 'envio' : 'envios' }}
+                </div>
+
+                <div
+                    v-if="lastPage > 1"
+                    class="flex flex-wrap items-center gap-1"
+                >
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="h-8 gap-1 px-2.5 text-xs"
+                        :disabled="currentPage <= 1 || isLoading"
+                        @click="goToPage(currentPage - 1)"
+                    >
+                        <ChevronLeft class="h-3.5 w-3.5" />
+                        <span>Anterior</span>
+                    </Button>
+
+                    <template
+                        v-for="(pageItem, index) in visiblePages"
+                        :key="`${pageItem}-${index}`"
+                    >
+                        <span
+                            v-if="pageItem === 'ellipsis'"
+                            class="px-2 text-muted-foreground select-none"
                         >
-                            Nenhum histórico de importação encontrado para esta
-                            seleção.
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+                            …
+                        </span>
+                        <Button
+                            v-else
+                            type="button"
+                            :variant="
+                                pageItem === currentPage ? 'default' : 'outline'
+                            "
+                            size="sm"
+                            class="h-8 min-w-8 px-2 text-xs tabular-nums"
+                            :disabled="isLoading"
+                            @click="goToPage(pageItem)"
+                        >
+                            {{ pageItem }}
+                        </Button>
+                    </template>
+
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="h-8 gap-1 px-2.5 text-xs"
+                        :disabled="currentPage >= lastPage || isLoading"
+                        @click="goToPage(currentPage + 1)"
+                    >
+                        <span>Próxima</span>
+                        <ChevronRight class="h-3.5 w-3.5" />
+                    </Button>
+                </div>
+            </div>
         </div>
 
         <!-- Details Dialog -->

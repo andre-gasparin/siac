@@ -303,3 +303,201 @@ test('completed items are excluded from queue tab in index and multi-team filter
         ->where('selectedTeamId', (string) $this->team1->id)
     );
 });
+
+test('history paginates older import batches across batches_page', function () {
+    for ($i = 1; $i <= 20; $i++) {
+        $batch = SpreadsheetImportBatch::create([
+            'team_id' => $this->team1->id,
+            'user_id' => $this->user->id,
+            'spreadsheet_template_id' => $this->template1->id,
+            'file_name' => sprintf('envio_%02d.xlsx', $i),
+            'reference_date' => sprintf('2026-08-%02d', $i),
+            'status' => 'completed',
+            'saved_values_count' => $i,
+        ]);
+
+        $batch->forceFill([
+            'created_at' => now()->subDays(21 - $i),
+        ])->saveQuietly();
+    }
+
+    $page1 = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'batches_page' => 1,
+        ]));
+
+    $page1->assertOk();
+    $page1->assertInertia(fn ($page) => $page
+        ->component('SpreadsheetImports/Index')
+        ->has('batches.data', 15)
+        ->where('batches.current_page', 1)
+        ->where('batches.last_page', 2)
+        ->where('batches.total', 20)
+        ->where('batches.from', 1)
+        ->where('batches.to', 15)
+        ->where('batches.data.0.file_name', 'envio_20.xlsx')
+        ->where('batchesTotal', 20)
+    );
+
+    $page2 = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'batches_page' => 2,
+        ]));
+
+    $page2->assertOk();
+    $page2->assertInertia(fn ($page) => $page
+        ->component('SpreadsheetImports/Index')
+        ->has('batches.data', 5)
+        ->where('batches.current_page', 2)
+        ->where('batches.last_page', 2)
+        ->where('batches.total', 20)
+        ->where('batches.from', 16)
+        ->where('batches.to', 20)
+        ->where('batches.data.0.file_name', 'envio_05.xlsx')
+        ->where('batches.data.4.file_name', 'envio_01.xlsx')
+        ->where('batchesTotal', 20)
+    );
+});
+
+test('history search filters by file name, template, operator, and brazilian dates', function () {
+    $otherOperator = User::factory()->create(['name' => 'Mariana Operadora']);
+
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team1->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $this->template1->id,
+        'file_name' => 'klabin_caldeira_janeiro.xlsx',
+        'reference_date' => '2026-01-15',
+        'status' => 'completed',
+        'saved_values_count' => 12,
+    ]);
+
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team2->id,
+        'user_id' => $otherOperator->id,
+        'spreadsheet_template_id' => $this->template2->id,
+        'file_name' => 'ete_fevereiro.xlsx',
+        'reference_date' => '2026-02-20',
+        'status' => 'reverted',
+        'saved_values_count' => 8,
+    ]);
+
+    // Search by filename
+    $byFile = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => 'caldeira_janeiro',
+        ]));
+
+    $byFile->assertOk();
+    $byFile->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'klabin_caldeira_janeiro.xlsx')
+        ->where('batchesTotal', 2)
+        ->where('historyFilters.search', 'caldeira_janeiro')
+    );
+
+    // Search by template name
+    $byTemplate = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => 'Template Beta',
+        ]));
+
+    $byTemplate->assertOk();
+    $byTemplate->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'ete_fevereiro.xlsx')
+    );
+
+    // Search by operator name
+    $byOperator = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => 'Mariana',
+        ]));
+
+    $byOperator->assertOk();
+    $byOperator->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'ete_fevereiro.xlsx')
+    );
+
+    // Search by full Brazilian date (dd/mm/yyyy)
+    $byFullDate = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => '15/01/2026',
+        ]));
+
+    $byFullDate->assertOk();
+    $byFullDate->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'klabin_caldeira_janeiro.xlsx')
+    );
+
+    // Search by Brazilian month/year (mm/yyyy)
+    $byMonthYear = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => '02/2026',
+        ]));
+
+    $byMonthYear->assertOk();
+    $byMonthYear->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'ete_fevereiro.xlsx')
+    );
+});
+
+test('history status filter combines with search and team filter', function () {
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team1->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $this->template1->id,
+        'file_name' => 'lote_ativo.xlsx',
+        'reference_date' => '2026-03-10',
+        'status' => 'completed',
+        'saved_values_count' => 5,
+    ]);
+
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team1->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $this->template1->id,
+        'file_name' => 'lote_revertido.xlsx',
+        'reference_date' => '2026-03-11',
+        'status' => 'reverted',
+        'saved_values_count' => 5,
+    ]);
+
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team2->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $this->template2->id,
+        'file_name' => 'lote_revertido_beta.xlsx',
+        'reference_date' => '2026-03-12',
+        'status' => 'reverted',
+        'saved_values_count' => 5,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'filter_team_id' => $this->team1->id,
+            'history_status' => 'reverted',
+            'history_search' => 'lote_',
+        ]));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'lote_revertido.xlsx')
+        ->where('batches.total', 1)
+        ->where('batchesTotal', 2)
+        ->where('historyFilters.status', 'reverted')
+        ->where('historyFilters.search', 'lote_')
+    );
+});
