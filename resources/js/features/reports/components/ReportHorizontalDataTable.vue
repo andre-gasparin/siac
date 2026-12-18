@@ -280,7 +280,7 @@ const totalColumnsCount = computed(
 
                     <thead class="bg-muted/95">
                         <tr
-                            class="text-[11px] font-semibold text-muted-foreground"
+                            class="text-[12px] font-semibold text-muted-foreground"
                         >
                             <th
                                 class="sticky left-0 z-20 border-r border-b border-border bg-muted px-3 py-2 text-left whitespace-nowrap text-foreground"
@@ -472,7 +472,7 @@ const totalColumnsCount = computed(
                             >
                                 <span
                                     v-if="getCategoryMeta(parameter.category)"
-                                    class="inline-flex min-w-9 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                                    class="inline-flex min-w-9 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold"
                                     :class="
                                         getCategoryMeta(parameter.category)
                                             ?.badgeClass
@@ -491,7 +491,7 @@ const totalColumnsCount = computed(
                             >
                                 <span
                                     v-if="hasLimits(parameter)"
-                                    class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[0.95em] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
+                                    class="inline-block rounded-full bg-[var(--report-limit-bg)] px-2.5 py-0.5 text-[12px] font-semibold whitespace-nowrap text-[var(--report-limit-ink)]"
                                 >
                                     {{ formatLimitsLabel(parameter) }}
                                 </span>

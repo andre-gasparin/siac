@@ -132,8 +132,6 @@ const emit = defineEmits<{
 }>();
 
 const createDefaultPreferences = (): ViewPreferences => ({
-    tableFont: 14,
-    technicalFont: 14,
     categories: {
         ON: true,
         LAB: true,
@@ -1273,7 +1271,7 @@ function updateComment(
                                             class="h-6 w-1 shrink-0 rounded-full bg-primary"
                                         />
                                         <h2
-                                            class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
+                                            class="truncate text-[14px] font-semibold text-[var(--report-blue-dark)]"
                                         >
                                             {{ sub.name }}
                                         </h2>
@@ -1375,7 +1373,7 @@ function updateComment(
                                                 <CheckCircle2
                                                     class="size-3.5"
                                                 />
-                                                <span>0 desvios (0,0%)</span>
+                                                <span>Sem desvios</span>
                                             </span>
                                             <span
                                                 v-else
@@ -1438,7 +1436,7 @@ function updateComment(
                                         class="h-6 w-1 shrink-0 rounded-full bg-primary"
                                     />
                                     <h2
-                                        class="truncate text-[13px] font-semibold text-[var(--report-blue-dark)]"
+                                        class="truncate text-[14px] font-semibold text-[var(--report-blue-dark)]"
                                     >
                                         {{ system.name }}
                                     </h2>
@@ -1506,7 +1504,7 @@ function updateComment(
                                             class="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
                                         >
                                             <CheckCircle2 class="size-3.5" />
-                                            <span>0 desvios (0,0%)</span>
+                                            <span>Sem desvios</span>
                                         </span>
                                         <span
                                             v-else
@@ -1570,7 +1568,6 @@ function updateComment(
                                 :show-mean="preferences.showMean"
                                 :show-charts="preferences.showCharts"
                                 :show-system-column="true"
-                                :table-font-size="preferences.tableFont"
                                 :hide-grouped-filter="true"
                                 @chart="
                                     (paramId, type) =>
@@ -1586,7 +1583,7 @@ function updateComment(
                                     class="space-y-2"
                                 >
                                     <div
-                                        class="border-l-3 border-primary pl-2.5 text-xs font-bold text-foreground"
+                                        class="border-l-3 border-primary pl-2.5 text-[13px] font-bold text-foreground"
                                     >
                                         {{ sub.name }}
                                     </div>
@@ -1604,7 +1601,6 @@ function updateComment(
                                         :show-tags="preferences.showTags"
                                         :show-mean="preferences.showMean"
                                         :show-charts="preferences.showCharts"
-                                        :table-font-size="preferences.tableFont"
                                         :hide-grouped-filter="true"
                                         @chart="
                                             (paramId, type) =>
@@ -1626,7 +1622,6 @@ function updateComment(
                                 :show-tags="preferences.showTags"
                                 :show-mean="preferences.showMean"
                                 :show-charts="preferences.showCharts"
-                                :table-font-size="preferences.tableFont"
                                 :hide-grouped-filter="true"
                                 @chart="
                                     (paramId, type) =>
@@ -1635,32 +1630,24 @@ function updateComment(
                             />
                         </div>
 
-                        <!-- Considerações Consucal (ocultas apenas no modo "Ocultar todo o conteúdo") -->
+                        <!-- Avaliação Técnica (oculta apenas no modo "Ocultar todo o conteúdo") -->
                         <div
                             v-if="!compactBlockIds[system.id]"
                             class="border-t border-border p-4 lg:px-5"
                         >
                             <div
                                 data-test="considerations-heading"
-                                class="mb-3 flex items-center gap-2 font-bold text-[var(--report-blue-dark)]"
-                                :style="{
-                                    fontSize: `${preferences.technicalFont + 2}px`,
-                                }"
+                                class="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
                             >
                                 <ClipboardList
-                                    class="size-5 shrink-0 text-primary"
+                                    class="size-3.5 shrink-0 opacity-85"
                                 />
-                                <h3 class="leading-snug font-bold">
-                                    Considerações Consucal
+                                <h3 class="leading-none font-semibold">
+                                    Avaliação Técnica
                                 </h3>
                             </div>
 
-                            <div
-                                v-if="system.item.comment"
-                                :style="{
-                                    fontSize: `${preferences.technicalFont}px`,
-                                }"
-                            >
+                            <div v-if="system.item.comment" class="text-[14px]">
                                 <ReportCommentContent
                                     :html="system.item.comment"
                                     :document="system.item.document"
@@ -1668,6 +1655,7 @@ function updateComment(
                                     :team-slug="currentTeam?.slug"
                                     :chart-collapse-signal="chartCollapseSignal"
                                     :images-collapsed="!preferences.showImages"
+                                    :client-chart-style="true"
                                 />
                             </div>
                             <p

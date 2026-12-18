@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronUp, Loader2 } from '@lucide/vue';
+import { ChevronDown, ChevronUp, LineChart, Loader2 } from '@lucide/vue';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { hydrateReportIconsInHtml } from '@/features/reports/reportIcons';
 import type { ReportChartConfig } from '@/features/reports/types';
@@ -20,14 +20,25 @@ type CommentSegment =
           config: Partial<ReportChartConfig> | null;
       };
 
-const props = defineProps<{
-    html: string;
-    document?: Record<string, unknown> | null;
-    charts?: Record<string, ChartSeries[]>;
-    teamSlug?: string;
-    chartCollapseSignal?: { seq: number; collapsed: boolean } | null;
-    imagesCollapsed?: boolean;
-}>();
+const props = withDefaults(
+    defineProps<{
+        html: string;
+        document?: Record<string, unknown> | null;
+        charts?: Record<string, ChartSeries[]>;
+        teamSlug?: string;
+        chartCollapseSignal?: { seq: number; collapsed: boolean } | null;
+        imagesCollapsed?: boolean;
+        clientChartStyle?: boolean;
+    }>(),
+    {
+        document: null,
+        charts: undefined,
+        teamSlug: undefined,
+        chartCollapseSignal: null,
+        imagesCollapsed: false,
+        clientChartStyle: false,
+    },
+);
 
 const USER_IMAGE_SELECTOR = 'img:not(.siac-marcador)';
 const IMAGE_ICON_SVG =
@@ -430,6 +441,81 @@ watch(
                 class="report-rich-text max-w-none text-foreground"
                 v-html="segment.html"
             />
+            <div
+                v-else-if="clientChartStyle"
+                class="not-prose my-3 w-full min-w-0 overflow-hidden rounded-xl border transition-all duration-150 lg:w-[70%]"
+                :class="
+                    isChartCollapsed(segment.chartId)
+                        ? 'border-emerald-700/25 bg-emerald-50/60 shadow-xs hover:border-emerald-700/40 hover:bg-emerald-50/90 dark:border-emerald-400/25 dark:bg-emerald-950/35 dark:hover:border-emerald-400/40 dark:hover:bg-emerald-950/55'
+                        : 'border-border/80 bg-card shadow-2xs'
+                "
+                data-report-chart-node
+            >
+                <button
+                    type="button"
+                    data-test="toggle-preview-chart-collapse"
+                    :aria-expanded="!isChartCollapsed(segment.chartId)"
+                    :title="
+                        isChartCollapsed(segment.chartId)
+                            ? 'Clique para expandir o gráfico'
+                            : 'Clique para recolher o gráfico'
+                    "
+                    class="group flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden focus-visible:ring-inset"
+                    :class="
+                        !isChartCollapsed(segment.chartId)
+                            ? 'border-b border-border/70 bg-muted/35 hover:bg-muted/60'
+                            : ''
+                    "
+                    @click="toggleChartCollapse(segment.chartId)"
+                >
+                    <span
+                        aria-hidden="true"
+                        class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors"
+                        :class="
+                            isChartCollapsed(segment.chartId)
+                                ? 'border-emerald-700/20 bg-emerald-600/10 text-emerald-700 group-hover:bg-emerald-600/15 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                : 'border-border/80 bg-background text-primary group-hover:border-primary/30 group-hover:bg-primary/5'
+                        "
+                    >
+                        <LineChart class="size-4" />
+                    </span>
+
+                    <div class="min-w-0 flex-1">
+                        <p
+                            class="text-[13.5px] leading-snug font-semibold break-words whitespace-normal text-foreground"
+                        >
+                            {{ segment.title || 'Gráfico' }}
+                        </p>
+                        <p
+                            v-if="segment.startDate && segment.endDate"
+                            class="mt-0.5 text-[11px] font-medium text-muted-foreground tabular-nums"
+                        >
+                            {{ formatBrazilianDate(segment.startDate) }} —
+                            {{ formatBrazilianDate(segment.endDate) }}
+                        </p>
+                    </div>
+
+                    <Loader2
+                        v-if="loadingCharts[segment.chartId]"
+                        class="size-4 shrink-0 animate-spin text-muted-foreground"
+                    />
+                </button>
+                <div v-if="!isChartCollapsed(segment.chartId)" class="p-3">
+                    <EChartRenderer
+                        v-if="getChartSeries(segment.chartId).length"
+                        :series="getChartSeries(segment.chartId)"
+                        :height="segment.height"
+                        :axes="segment.config?.axes"
+                        :display="segment.config?.display"
+                    />
+                    <p
+                        v-else-if="!loadingCharts[segment.chartId]"
+                        class="py-8 text-center text-xs text-muted-foreground"
+                    >
+                        Sem dados para o período configurado.
+                    </p>
+                </div>
+            </div>
             <div
                 v-else
                 class="not-prose my-3 min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs"

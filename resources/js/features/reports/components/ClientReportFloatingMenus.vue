@@ -3,11 +3,12 @@ import {
     ChevronsDown,
     ChevronsUp,
     Eye,
+    LineChart,
     PanelTopClose,
     RotateCcw,
     Table2,
 } from '@lucide/vue';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
     PARAMETER_CATEGORY_CODES,
     PARAMETER_CATEGORY_META,
@@ -17,7 +18,7 @@ import type {
     ViewPreferences,
 } from '@/features/reports/types';
 
-type FloatingMenuKey = 'organization' | 'elements';
+type FloatingMenuKey = 'table' | 'charts' | 'elements';
 
 const props = defineProps<{
     preferences: ViewPreferences;
@@ -51,7 +52,8 @@ const TABLE_COLUMN_OPTIONS: Array<{
 const activeMenu = ref<FloatingMenuKey | null>(null);
 const rootRef = ref<HTMLElement | null>(null);
 const dockRef = ref<HTMLElement | null>(null);
-const organizationTriggerRef = ref<HTMLButtonElement | null>(null);
+const tableTriggerRef = ref<HTMLButtonElement | null>(null);
+const chartsTriggerRef = ref<HTMLButtonElement | null>(null);
 const elementsTriggerRef = ref<HTMLButtonElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 
@@ -65,18 +67,6 @@ const panelLayout = ref<{
     top: 160,
     width: PANEL_MAX_WIDTH,
     maxHeight: 540,
-});
-
-const tableFontProgress = computed(() => {
-    const pct = ((props.preferences.tableFont - 11) / (16 - 11)) * 100;
-
-    return `${Math.min(100, Math.max(0, pct))}%`;
-});
-
-const technicalFontProgress = computed(() => {
-    const pct = ((props.preferences.technicalFont - 12) / (18 - 12)) * 100;
-
-    return `${Math.min(100, Math.max(0, pct))}%`;
 });
 
 function updatePref<K extends keyof ViewPreferences>(
@@ -100,8 +90,12 @@ function toggleCategory(code: ParameterCategoryCode): void {
 }
 
 function getActiveTriggerEl(): HTMLButtonElement | null {
-    if (activeMenu.value === 'organization') {
-        return organizationTriggerRef.value;
+    if (activeMenu.value === 'table') {
+        return tableTriggerRef.value;
+    }
+
+    if (activeMenu.value === 'charts') {
+        return chartsTriggerRef.value;
     }
 
     if (activeMenu.value === 'elements') {
@@ -240,7 +234,7 @@ defineExpose({
         data-test="floating-view-dock"
         class="fixed bottom-4 left-3 z-40 md:sticky md:top-[calc(var(--toolbar-height,140px)+12px)] md:bottom-auto md:left-auto md:self-start"
     >
-        <!-- Barra flutuante vertical com os 2 gatilhos -->
+        <!-- Barra flutuante vertical com os 3 gatilhos -->
         <div
             ref="dockRef"
             role="toolbar"
@@ -249,22 +243,41 @@ defineExpose({
             class="inline-flex flex-col gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-lg ring-1 ring-black/5 backdrop-blur-sm dark:ring-white/5"
         >
             <button
-                ref="organizationTriggerRef"
+                ref="tableTriggerRef"
                 type="button"
-                data-test="floating-organization-trigger"
-                aria-controls="floating-organization-menu"
-                aria-label="Organização do relatório"
-                title="Organização do relatório"
-                :aria-expanded="activeMenu === 'organization'"
+                data-test="floating-table-trigger"
+                aria-controls="floating-table-menu"
+                aria-label="Tabela"
+                title="Tabela"
+                :aria-expanded="activeMenu === 'table'"
                 class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                 :class="
-                    activeMenu === 'organization'
+                    activeMenu === 'table'
                         ? 'bg-primary text-primary-foreground shadow-sm'
                         : 'text-primary hover:bg-[var(--report-hover)]'
                 "
-                @click="toggleMenu('organization')"
+                @click="toggleMenu('table')"
             >
                 <Table2 class="size-4" />
+            </button>
+
+            <button
+                ref="chartsTriggerRef"
+                type="button"
+                data-test="floating-charts-trigger"
+                aria-controls="floating-charts-menu"
+                aria-label="Gráficos"
+                title="Gráficos"
+                :aria-expanded="activeMenu === 'charts'"
+                class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                :class="
+                    activeMenu === 'charts'
+                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        : 'text-primary hover:bg-[var(--report-hover)]'
+                "
+                @click="toggleMenu('charts')"
+            >
+                <LineChart class="size-4" />
             </button>
 
             <button
@@ -287,14 +300,14 @@ defineExpose({
             </button>
         </div>
 
-        <!-- Menu 1: Organização do relatório -->
+        <!-- Menu 1: Tabela -->
         <div
-            v-if="activeMenu === 'organization'"
-            id="floating-organization-menu"
+            v-if="activeMenu === 'table'"
+            id="floating-table-menu"
             ref="panelRef"
-            data-test="floating-organization-menu"
+            data-test="floating-table-menu"
             role="region"
-            aria-label="Organização do relatório"
+            aria-label="Tabela"
             class="fixed z-50 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl ring-1 ring-border/60"
             :style="{
                 left: `${panelLayout.left}px`,
@@ -307,71 +320,12 @@ defineExpose({
                 <h2
                     class="text-[13px] font-bold tracking-tight text-[var(--report-blue-dark)]"
                 >
-                    Organização do relatório
+                    Tabela
                 </h2>
             </div>
 
             <div class="space-y-3 p-3.5">
-                <!-- Visualização das tabelas -->
                 <div class="space-y-1">
-                    <div
-                        class="px-2 pb-1 text-[10.5px] font-bold tracking-wider text-muted-foreground uppercase"
-                    >
-                        Visualização das tabelas
-                    </div>
-
-                    <button
-                        type="button"
-                        data-test="view-mode-all"
-                        class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
-                        @click="
-                            emit('setViewMode', 'all');
-                            closeMenus();
-                        "
-                    >
-                        <ChevronsDown
-                            class="mt-0.5 size-4 shrink-0 text-primary"
-                        />
-                        <span>
-                            <strong
-                                class="block text-[12.5px] font-medium text-foreground"
-                            >
-                                Exibir todas as tabelas
-                            </strong>
-                            <small
-                                class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
-                            >
-                                Resultados e considerações da Consucal
-                            </small>
-                        </span>
-                    </button>
-
-                    <button
-                        type="button"
-                        data-test="view-mode-none"
-                        class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
-                        @click="
-                            emit('setViewMode', 'none');
-                            closeMenus();
-                        "
-                    >
-                        <ChevronsUp
-                            class="mt-0.5 size-4 shrink-0 text-primary"
-                        />
-                        <span>
-                            <strong
-                                class="block text-[12.5px] font-medium text-foreground"
-                            >
-                                Ocultar todas as tabelas
-                            </strong>
-                            <small
-                                class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
-                            >
-                                Manter as considerações da Consucal
-                            </small>
-                        </span>
-                    </button>
-
                     <button
                         type="button"
                         data-test="view-mode-compact"
@@ -398,50 +352,13 @@ defineExpose({
                             </small>
                         </span>
                     </button>
-                </div>
-
-                <hr class="border-border" />
-
-                <!-- Visualização dos gráficos -->
-                <div class="space-y-1">
-                    <div
-                        class="px-2 pb-1 text-[10.5px] font-bold tracking-wider text-muted-foreground uppercase"
-                    >
-                        Visualização dos gráficos
-                    </div>
 
                     <button
                         type="button"
-                        data-test="expand-all-report-charts"
+                        data-test="view-mode-none"
                         class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
                         @click="
-                            emit('setChartsCollapsed', false);
-                            closeMenus();
-                        "
-                    >
-                        <ChevronsDown
-                            class="mt-0.5 size-4 shrink-0 text-primary"
-                        />
-                        <span>
-                            <strong
-                                class="block text-[12.5px] font-medium text-foreground"
-                            >
-                                Expandir todos os gráficos
-                            </strong>
-                            <small
-                                class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
-                            >
-                                Aplica-se aos gráficos incorporados ao relatório
-                            </small>
-                        </span>
-                    </button>
-
-                    <button
-                        type="button"
-                        data-test="collapse-all-report-charts"
-                        class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
-                        @click="
-                            emit('setChartsCollapsed', true);
+                            emit('setViewMode', 'none');
                             closeMenus();
                         "
                     >
@@ -452,119 +369,41 @@ defineExpose({
                             <strong
                                 class="block text-[12.5px] font-medium text-foreground"
                             >
-                                Recolher todos os gráficos
+                                Ocultar todas as tabelas
                             </strong>
                             <small
                                 class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
                             >
-                                Aplica-se aos gráficos incorporados ao relatório
+                                Manter a avaliação técnica
                             </small>
                         </span>
                     </button>
-                </div>
 
-                <hr class="border-border" />
-
-                <!-- Tamanho da fonte -->
-                <div class="space-y-3 px-2">
-                    <div
-                        class="text-[10.5px] font-bold tracking-wider text-muted-foreground uppercase"
+                    <button
+                        type="button"
+                        data-test="view-mode-all"
+                        class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
+                        @click="
+                            emit('setViewMode', 'all');
+                            closeMenus();
+                        "
                     >
-                        Tamanho da fonte
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <div class="flex items-center justify-between gap-2">
-                            <label
-                                for="report-table-font-slider"
-                                class="text-[12.5px] font-semibold text-foreground"
-                            >
-                                Tabelas
-                            </label>
-                            <span
-                                data-test="table-font-badge"
-                                class="rounded-md bg-[var(--report-soft-blue)] px-2 py-0.5 text-[11px] font-bold text-primary tabular-nums"
-                            >
-                                {{ preferences.tableFont }} px
-                            </span>
-                        </div>
-                        <input
-                            id="report-table-font-slider"
-                            data-test="table-font-slider"
-                            :value="preferences.tableFont"
-                            type="range"
-                            min="11"
-                            max="16"
-                            step="1"
-                            class="report-font-slider w-full cursor-pointer"
-                            :style="{ '--slider-progress': tableFontProgress }"
-                            @input="
-                                updatePref(
-                                    'tableFont',
-                                    Number(
-                                        ($event.target as HTMLInputElement)
-                                            .value,
-                                    ),
-                                )
-                            "
+                        <ChevronsDown
+                            class="mt-0.5 size-4 shrink-0 text-primary"
                         />
-                        <div
-                            class="flex items-center justify-between text-[11px] text-muted-foreground"
-                        >
-                            <span>Menor</span>
-                            <span>Maior</span>
-                        </div>
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <div class="flex items-center justify-between gap-2">
-                            <label
-                                for="report-technical-font-slider"
-                                class="text-[12.5px] font-semibold text-foreground"
+                        <span>
+                            <strong
+                                class="block text-[12.5px] font-medium text-foreground"
                             >
-                                Considerações Consucal
-                            </label>
-                            <span
-                                data-test="technical-font-badge"
-                                class="rounded-md bg-[var(--report-soft-blue)] px-2 py-0.5 text-[11px] font-bold text-primary tabular-nums"
+                                Exibir todas as tabelas
+                            </strong>
+                            <small
+                                class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
                             >
-                                {{ preferences.technicalFont }} px
-                            </span>
-                        </div>
-                        <input
-                            id="report-technical-font-slider"
-                            data-test="technical-font-slider"
-                            :value="preferences.technicalFont"
-                            type="range"
-                            min="12"
-                            max="18"
-                            step="1"
-                            class="report-font-slider w-full cursor-pointer"
-                            :style="{
-                                '--slider-progress': technicalFontProgress,
-                            }"
-                            @input="
-                                updatePref(
-                                    'technicalFont',
-                                    Number(
-                                        ($event.target as HTMLInputElement)
-                                            .value,
-                                    ),
-                                )
-                            "
-                        />
-                        <div
-                            class="flex items-center justify-between text-[11px] text-muted-foreground"
-                        >
-                            <span>Menor</span>
-                            <span>Maior</span>
-                        </div>
-                    </div>
-
-                    <p class="text-[11px] leading-snug text-muted-foreground">
-                        Ajustes independentes, sem alterar o restante do
-                        relatório.
-                    </p>
+                                Resultados e avaliação técnica
+                            </small>
+                        </span>
+                    </button>
                 </div>
 
                 <hr class="border-border" />
@@ -584,7 +423,82 @@ defineExpose({
             </div>
         </div>
 
-        <!-- Menu 2: Elementos exibidos -->
+        <!-- Menu 2: Gráficos -->
+        <div
+            v-if="activeMenu === 'charts'"
+            id="floating-charts-menu"
+            ref="panelRef"
+            data-test="floating-charts-menu"
+            role="region"
+            aria-label="Gráficos"
+            class="fixed z-50 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl ring-1 ring-border/60"
+            :style="{
+                left: `${panelLayout.left}px`,
+                top: `${panelLayout.top}px`,
+                width: `${panelLayout.width}px`,
+                maxHeight: `${panelLayout.maxHeight}px`,
+            }"
+        >
+            <div class="border-b border-border px-4 py-3">
+                <h2
+                    class="text-[13px] font-bold tracking-tight text-[var(--report-blue-dark)]"
+                >
+                    Gráficos
+                </h2>
+            </div>
+
+            <div class="space-y-1 p-3.5">
+                <button
+                    type="button"
+                    data-test="collapse-all-report-charts"
+                    class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
+                    @click="
+                        emit('setChartsCollapsed', true);
+                        closeMenus();
+                    "
+                >
+                    <ChevronsUp class="mt-0.5 size-4 shrink-0 text-primary" />
+                    <span>
+                        <strong
+                            class="block text-[12.5px] font-medium text-foreground"
+                        >
+                            Recolher todos os gráficos
+                        </strong>
+                        <small
+                            class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
+                        >
+                            Aplica-se aos gráficos incorporados ao relatório
+                        </small>
+                    </span>
+                </button>
+
+                <button
+                    type="button"
+                    data-test="expand-all-report-charts"
+                    class="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--report-hover)]"
+                    @click="
+                        emit('setChartsCollapsed', false);
+                        closeMenus();
+                    "
+                >
+                    <ChevronsDown class="mt-0.5 size-4 shrink-0 text-primary" />
+                    <span>
+                        <strong
+                            class="block text-[12.5px] font-medium text-foreground"
+                        >
+                            Expandir todos os gráficos
+                        </strong>
+                        <small
+                            class="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
+                        >
+                            Aplica-se aos gráficos incorporados ao relatório
+                        </small>
+                    </span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Menu 3: Elementos exibidos -->
         <div
             v-if="activeMenu === 'elements'"
             id="floating-elements-menu"
