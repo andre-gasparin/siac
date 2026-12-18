@@ -141,3 +141,93 @@ test('data entry shows ordered columns, tag, category, Poppins font and clickabl
         ->assertSee('20 leituras anteriores')
         ->assertNoJavaScriptErrors();
 });
+
+test('data table automatically scrolls to the bottom when loading and switching systems', function () {
+    $secondSystem = MonitoredSystem::query()
+        ->where('team_id', $this->team->id)
+        ->where('name', 'Sistema seguinte')
+        ->firstOrFail();
+
+    $secondParameter = Parameter::query()->create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $secondSystem->id,
+        'name' => 'Condutividade',
+        'tag' => 'COND-002',
+        'category' => 'LAB',
+        'unit' => 'uS/cm',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    for ($index = 1; $index <= 35; $index++) {
+        $measuredAt = now()->startOfHour()->subHours($index);
+
+        ParameterValue::query()->create([
+            'team_id' => $this->team->id,
+            'monitored_system_id' => $this->system->id,
+            'parameter_id' => $this->parameter->id,
+            'measured_at' => $measuredAt,
+            'measured_date' => $measuredAt->toDateString(),
+            'value' => 7.0 + ($index * 0.01),
+        ]);
+
+        ParameterValue::query()->create([
+            'team_id' => $this->team->id,
+            'monitored_system_id' => $secondSystem->id,
+            'parameter_id' => $secondParameter->id,
+            'measured_at' => $measuredAt,
+            'measured_date' => $measuredAt->toDateString(),
+            'value' => 200 + $index,
+        ]);
+    }
+
+    $readScrollMetrics = <<<'JS'
+        () => {
+            const container = document.querySelector('[data-test="data-table-scroll"]');
+
+            if (!container) {
+                return null;
+            }
+
+            return {
+                scrollTop: container.scrollTop,
+                clientHeight: container.clientHeight,
+                scrollHeight: container.scrollHeight,
+            };
+        }
+    JS;
+
+    $page = visit(route('data-table.index', $this->team))
+        ->click('Carregar')
+        ->assertSee('TAG: PH-001');
+
+    $firstMetrics = $page->script($readScrollMetrics);
+
+    expect($firstMetrics)->not->toBeNull()
+        ->and($firstMetrics['scrollHeight'])->toBeGreaterThan($firstMetrics['clientHeight'])
+        ->and($firstMetrics['scrollTop'])->toBeGreaterThan(0)
+        ->and($firstMetrics['scrollTop'] + $firstMetrics['clientHeight'])->toBeGreaterThanOrEqual($firstMetrics['scrollHeight'] - 2);
+
+    $page->click('[title="Próximo sistema"]')
+        ->assertSee('TAG: COND-002');
+
+    $secondMetrics = $page->script($readScrollMetrics);
+
+    expect($secondMetrics)->not->toBeNull()
+        ->and($secondMetrics['scrollHeight'])->toBeGreaterThan($secondMetrics['clientHeight'])
+        ->and($secondMetrics['scrollTop'])->toBeGreaterThan(0)
+        ->and($secondMetrics['scrollTop'] + $secondMetrics['clientHeight'])->toBeGreaterThanOrEqual($secondMetrics['scrollHeight'] - 2);
+
+    $page->click('[aria-label="Selecionar sistemas"]')
+        ->click('button:has-text("Sistema principal")')
+        ->assertSee('TAG: PH-001');
+
+    $backMetrics = $page->script($readScrollMetrics);
+
+    expect($backMetrics)->not->toBeNull()
+        ->and($backMetrics['scrollTop'])->toBeGreaterThan(0)
+        ->and($backMetrics['scrollTop'] + $backMetrics['clientHeight'])->toBeGreaterThanOrEqual($backMetrics['scrollHeight'] - 2);
+
+    $page->assertNoJavaScriptErrors();
+});

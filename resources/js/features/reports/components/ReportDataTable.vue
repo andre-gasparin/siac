@@ -8,7 +8,7 @@ import {
     Tag,
 } from '@lucide/vue';
 import { onClickOutside } from '@vueuse/core';
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import ReportRowObservationsModal from '@/features/reports/components/ReportRowObservationsModal.vue';
 import {
     formatDateBr,
@@ -74,6 +74,7 @@ const emit = defineEmits<{
     loadData: [dates?: { start_date: string; end_date: string }];
 }>();
 
+const rootRef = ref<HTMLElement | null>(null);
 const copiedParameterId = ref<number | null>(null);
 const hiddenParameterIds = ref<number[]>([]);
 const isMenuOpen = ref(false);
@@ -96,6 +97,18 @@ const obsModal = ref<{
     observations: [],
 });
 
+async function scrollTablesToBottom(): Promise<void> {
+    await nextTick();
+    const containers =
+        rootRef.value?.querySelectorAll<HTMLElement>(
+            '[data-test="report-data-table-scroll"]',
+        ) ?? [];
+
+    for (const container of containers) {
+        container.scrollTop = container.scrollHeight;
+    }
+}
+
 onMounted(() => {
     try {
         const stored = Number(
@@ -108,7 +121,22 @@ onMounted(() => {
     } catch {
         // Ignore storage errors
     }
+
+    void scrollTablesToBottom();
 });
+
+watch(
+    () =>
+        [
+            props.primarySystem?.id ?? null,
+            props.groupedChildren.map((child) => child.id).join(','),
+            props.rows,
+        ] as const,
+    () => {
+        void scrollTablesToBottom();
+    },
+    { flush: 'post' },
+);
 
 function setTableHeight(value: number): void {
     const clamped = Math.max(200, Math.min(900, Math.round(value)));
@@ -371,7 +399,7 @@ function openObservations(row: ReportTableRow): void {
 </script>
 
 <template>
-    <div class="flex min-w-0 flex-col gap-2.5">
+    <div ref="rootRef" class="flex min-w-0 flex-col gap-2.5">
         <!-- Barra Compacta de Controles Históricos (uma linha: período/data à esquerda, altura/colunas à direita) -->
         <div
             class="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2 text-xs lg:flex-nowrap"

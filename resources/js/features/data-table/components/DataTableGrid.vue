@@ -19,7 +19,7 @@ import {
     Trash2,
     X,
 } from '@lucide/vue';
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type {
     AverageInfo,
     DataRow,
@@ -90,6 +90,26 @@ const emit = defineEmits<{
 }>();
 
 const showEwmaPopover = ref(false);
+const tableScrollContainerRef = ref<HTMLElement | null>(null);
+
+async function scrollToBottom(): Promise<void> {
+    await nextTick();
+    const container = tableScrollContainerRef.value;
+
+    if (container) {
+        container.scrollTop = container.scrollHeight;
+    }
+}
+
+watch(
+    () => [tableScrollContainerRef.value, props.parameters] as const,
+    ([container]) => {
+        if (container) {
+            container.scrollTop = container.scrollHeight;
+        }
+    },
+    { flush: 'post' },
+);
 
 function toggleEwmaOption(type: 'outside' | 'all') {
     if (type === 'outside') {
@@ -267,7 +287,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('mouseup', onGlobalMouseUp);
 });
 
-defineExpose({ clearSelection });
+defineExpose({ clearSelection, scrollToBottom });
 
 function formatValue(
     value: number | null | undefined,
@@ -601,6 +621,8 @@ function isOutside(row: DataRow, parameter: ParameterItem): boolean {
             </div>
             <div
                 v-else
+                ref="tableScrollContainerRef"
+                data-test="data-table-scroll"
                 class="relative max-h-[calc(100vh-210px)] w-full overflow-auto rounded-b-lg"
             >
                 <table

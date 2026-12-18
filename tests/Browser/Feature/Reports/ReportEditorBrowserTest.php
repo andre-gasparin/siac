@@ -8,6 +8,7 @@ use App\Models\ReportCommentTemplate;
 use App\Models\ReportItem;
 use App\Models\Team;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 
 test('administrator opens a new report editor without javascript errors', function () {
@@ -972,4 +973,120 @@ test('report preview and inline preview match editor image vertical spacing', fu
         ->and($reportPreviewMetrics['markerDisplay'])->toBe('inline-block')
         ->and($reportPreviewMetrics['markerMarginTop'])->toBe(0)
         ->and($reportPreviewMetrics['markerMarginBottom'])->toBe(0);
+});
+
+test('report edit historical data table automatically scrolls to the bottom when opening and switching systems', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $systemA = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema A',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    $systemB = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema B',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+
+    $paramA = Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $systemA->id,
+        'name' => 'pH A',
+        'unit' => 'pH',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+    $paramB = Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $systemB->id,
+        'name' => 'Turbidez B',
+        'unit' => 'NTU',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $baseTime = Carbon::parse('2026-08-04 20:00:00');
+
+    for ($index = 0; $index < 30; $index++) {
+        $measuredAt = $baseTime->copy()->subHours($index * 2);
+
+        ParameterValue::create([
+            'team_id' => $team->id,
+            'monitored_system_id' => $systemA->id,
+            'parameter_id' => $paramA->id,
+            'measured_at' => $measuredAt,
+            'measured_date' => $measuredAt->toDateString(),
+            'value' => 7.0 + ($index * 0.02),
+        ]);
+
+        ParameterValue::create([
+            'team_id' => $team->id,
+            'monitored_system_id' => $systemB->id,
+            'parameter_id' => $paramB->id,
+            'measured_at' => $measuredAt,
+            'measured_date' => $measuredAt->toDateString(),
+            'value' => 1.5 + ($index * 0.05),
+        ]);
+    }
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'date_reference' => '2026-08-04',
+        'title' => 'Relatório Scroll Tabela',
+        'status' => 'draft',
+    ]);
+
+    $this->actingAs($admin);
+
+    $readScrollMetrics = <<<'JS'
+        () => {
+            const container = document.querySelector('[data-test="report-data-table-scroll"]');
+
+            if (!container) {
+                return null;
+            }
+
+            return {
+                scrollTop: container.scrollTop,
+                clientHeight: container.clientHeight,
+                scrollHeight: container.scrollHeight,
+            };
+        }
+    JS;
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertSee('Sistema A')
+        ->click("button:has-text('Tabela de Dados (Histórico)')")
+        ->assertSee('pH A');
+
+    $firstMetrics = $page->script($readScrollMetrics);
+
+    expect($firstMetrics)->not->toBeNull()
+        ->and($firstMetrics['scrollHeight'])->toBeGreaterThan($firstMetrics['clientHeight'])
+        ->and($firstMetrics['scrollTop'])->toBeGreaterThan(0)
+        ->and($firstMetrics['scrollTop'] + $firstMetrics['clientHeight'])->toBeGreaterThanOrEqual($firstMetrics['scrollHeight'] - 2);
+
+    $page->click('[data-test="lateral-next-system"]')
+        ->assertSee('Sistema B')
+        ->click("button:has-text('Tabela de Dados (Histórico)')")
+        ->assertSee('Turbidez B');
+
+    $secondMetrics = $page->script($readScrollMetrics);
+
+    expect($secondMetrics)->not->toBeNull()
+        ->and($secondMetrics['scrollHeight'])->toBeGreaterThan($secondMetrics['clientHeight'])
+        ->and($secondMetrics['scrollTop'])->toBeGreaterThan(0)
+        ->and($secondMetrics['scrollTop'] + $secondMetrics['clientHeight'])->toBeGreaterThanOrEqual($secondMetrics['scrollHeight'] - 2);
+
+    $page->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
 });
