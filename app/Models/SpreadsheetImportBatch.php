@@ -17,8 +17,10 @@ use Illuminate\Support\Carbon;
  * @property string $file_name
  * @property string|null $file_path
  * @property Carbon|null $reference_date
+ * @property array<int, string>|null $reference_dates
  * @property string $status
  * @property int $saved_values_count
+ * @property int|null $filled_values_count
  * @property array<string, mixed>|null $snapshot
  * @property Carbon|null $reverted_at
  * @property int|null $reverted_by
@@ -36,8 +38,10 @@ use Illuminate\Support\Carbon;
     'file_name',
     'file_path',
     'reference_date',
+    'reference_dates',
     'status',
     'saved_values_count',
+    'filled_values_count',
     'snapshot',
     'reverted_at',
     'reverted_by',
@@ -96,7 +100,9 @@ class SpreadsheetImportBatch extends Model
     {
         return [
             'reference_date' => 'date',
+            'reference_dates' => 'array',
             'saved_values_count' => 'integer',
+            'filled_values_count' => 'integer',
             'snapshot' => 'array',
             'reverted_at' => 'datetime',
         ];

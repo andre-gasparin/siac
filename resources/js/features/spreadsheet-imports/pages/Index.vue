@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, setLayoutProps } from '@inertiajs/vue3';
+import { Head, Link, router, setLayoutProps, usePoll } from '@inertiajs/vue3';
 import {
     Calendar,
     CheckCircle2,
@@ -801,10 +801,48 @@ async function handleQueueDelete(item: ImportQueueItem) {
     }
 }
 
+// Queue Auto-Refresh Polling (Inertia usePoll)
+const shouldPollQueue = computed(
+    () => activeTab.value === 'queue' || props.queueActiveCount > 0,
+);
+
+const { start: startQueuePolling, stop: stopQueuePolling } = usePoll(
+    5000,
+    {
+        only: ['queueItems', 'queueActiveCount', 'batches', 'batchesTotal'],
+    },
+    {
+        autoStart: false,
+    },
+);
+
+watch(
+    shouldPollQueue,
+    (active) => {
+        if (active) {
+            startQueuePolling();
+        } else {
+            stopQueuePolling();
+        }
+    },
+    { immediate: true },
+);
+
+watch(
+    () => props.queueActiveCount,
+    (newCount, oldCount) => {
+        if (typeof oldCount === 'number' && oldCount > 0 && newCount === 0) {
+            toast.success(
+                'Processamento da fila concluído! Confira os resultados na aba Histórico.',
+            );
+        }
+    },
+);
+
 function handleRefreshQueue() {
     isRefreshingQueue.value = true;
     router.reload({
-        only: ['queueItems', 'queueActiveCount'],
+        only: ['queueItems', 'queueActiveCount', 'batches', 'batchesTotal'],
         onFinish: () => {
             isRefreshingQueue.value = false;
         },
@@ -1317,6 +1355,7 @@ async function handleRevertBatch(batchId: number) {
             <ImportQueueTable
                 :items="queueItems.data"
                 :is-refreshing="isRefreshingQueue"
+                :auto-refresh-active="shouldPollQueue"
                 :show-team-column="isGlobalView"
                 @retry="handleQueueRetry"
                 @delete="handleQueueDelete"

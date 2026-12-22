@@ -23,6 +23,8 @@ class ParseSpreadsheetPreviewAction
      *     total_new: int,
      *     total_updates: int,
      *     total_empty_or_invalid: int,
+     *     total_filled_values: int,
+     *     total_missing_datetime: int,
      *     items: array<int, array{
      *         sheet_name: string,
      *         cell: string,
@@ -30,12 +32,13 @@ class ParseSpreadsheetPreviewAction
      *         system_name: string,
      *         parameter_id: int,
      *         parameter_name: string,
+     *         parameter_category: string|null,
      *         unit: string|null,
      *         raw_value: mixed,
      *         multiplier: float,
      *         final_value: float|null,
-     *         measured_at: string,
-     *         measured_date: string,
+     *         measured_at: string|null,
+     *         measured_date: string|null,
      *         is_update: bool,
      *         existing_value: float|null,
      *         status: string,
@@ -65,6 +68,8 @@ class ParseSpreadsheetPreviewAction
         $totalNew = 0;
         $totalUpdates = 0;
         $totalEmptyOrInvalid = 0;
+        $totalFilledValues = 0;
+        $totalMissingDateTime = 0;
 
         // Cache parameters belonging to this team for quick lookup
         $parameters = Parameter::query()
@@ -91,11 +96,15 @@ class ParseSpreadsheetPreviewAction
             $dateMode = $sheetConfig['date_mode'] ?? 'cell_reference';
             $defaultDateCell = $sheetConfig['date_cell'] ?? null;
             $defaultTimeCell = $sheetConfig['time_cell'] ?? null;
+            $sheetFixedDate = $this->normalizeFixedDate($sheetConfig['fixed_date'] ?? null);
+            $sheetFixedTime = $this->normalizeFixedTime($sheetConfig['fixed_time'] ?? null);
             $mappings = $sheetConfig['mappings'] ?? [];
             $isAllDates = ($dateScope === 'all') || (empty($dateScope) && $dateMode === 'all_dates_scan');
             $ignoreEmptyCells = $this->shouldIgnoreEmptyCells($sheetConfig, $config);
 
             if ($dateMode === 'cell_reference') {
+                $missingDateTimeErrors = [];
+
                 foreach ($mappings as $mapping) {
                     $cellCoordinate = strtoupper(trim((string) ($mapping['cell'] ?? '')));
                     if (empty($cellCoordinate)) {
@@ -111,117 +120,81 @@ class ParseSpreadsheetPreviewAction
                         continue;
                     }
 
-                    $dateCell = strtoupper(trim((string) ($mapping['date_cell'] ?? $defaultDateCell ?? '')));
-                    $timeCell = strtoupper(trim((string) ($mapping['time_cell'] ?? $defaultTimeCell ?? '')));
+                    $dateCell = trim((string) ($mapping['date_cell'] ?? $defaultDateCell ?? ''));
+                    $timeCell = trim((string) ($mapping['time_cell'] ?? $defaultTimeCell ?? ''));
+                    $effectiveFixedDate = $this->normalizeFixedDate($mapping['fixed_date'] ?? null) ?? $sheetFixedDate;
+                    $effectiveFixedTime = $this->normalizeFixedTime($mapping['fixed_time'] ?? null) ?? $sheetFixedTime;
                     $multiplier = (float) ($mapping['multiplier'] ?? 1.0);
-
-                    // Resolve Date & Time
-                    $dateTime = $this->extractDateTimeFromCells($sheet, $dateCell, $timeCell, $referenceDate);
                     $rawValue = $this->getEvaluatedCellValue($sheet->getCell($cellCoordinate));
 
-                    $numericValue = $this->normalizeNumericValue($rawValue);
+                    // Resolve Date & Time with precedence: mapping fixed > sheet fixed > spreadsheet cells
+                    $dateTimeResult = $this->resolveCellReferenceDateTime(
+                        $sheet,
+                        $dateCell,
+                        $timeCell,
+                        $effectiveFixedDate,
+                        $effectiveFixedTime,
+                        $referenceDate,
+                    );
 
-                    if ($numericValue === null) {
-                        $isCellEmpty = $this->isCellEmpty($rawValue);
+                    if ($dateTimeResult['dateTime'] === null) {
+                        $totalEmptyOrInvalid++;
+                        $totalMissingDateTime++;
+                        $errorMsg = $dateTimeResult['error'] ?? 'Data ou hora ausente/inválida';
+                        $missingDateTimeErrors[$errorMsg] = ($missingDateTimeErrors[$errorMsg] ?? 0) + 1;
 
-                        if ($isCellEmpty && ! $ignoreEmptyCells) {
-                            $existing = ParameterValue::query()
-                                ->where('team_id', $team->id)
-                                ->where('parameter_id', $parameter->id)
-                                ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                ->first();
-
-                            $isUpdate = $existing !== null;
-                            if ($isUpdate) {
-                                $totalUpdates++;
-                            } else {
-                                $totalNew++;
-                            }
-
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $cellCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => null,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => $isUpdate,
-                                'existing_value' => $existing?->value,
-                                'status' => 'valid',
-                                'error_message' => null,
-                            ];
-                        } else {
-                            $totalEmptyOrInvalid++;
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $cellCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => null,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => false,
-                                'existing_value' => null,
-                                'status' => 'empty_or_invalid',
-                                'error_message' => $isCellEmpty ? 'Célula vazia' : 'Conteúdo não numérico',
-                            ];
-                        }
+                        $items[] = [
+                            'sheet_name' => $currentSheetName,
+                            'cell' => $cellCoordinate,
+                            'system_id' => $parameter->monitored_system_id,
+                            'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
+                            'parameter_id' => $parameter->id,
+                            'parameter_name' => $parameter->name,
+                            'parameter_category' => $parameter->category?->value,
+                            'unit' => $parameter->unit,
+                            'raw_value' => $rawValue,
+                            'multiplier' => $multiplier,
+                            'final_value' => null,
+                            'measured_at' => null,
+                            'measured_date' => null,
+                            'is_update' => false,
+                            'existing_value' => null,
+                            'status' => 'empty_or_invalid',
+                            'error_message' => $errorMsg,
+                        ];
 
                         continue;
                     }
 
-                    $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
+                    $this->appendEvaluatedItem(
+                        team: $team,
+                        parameter: $parameter,
+                        sheetName: $currentSheetName,
+                        coordinate: $cellCoordinate,
+                        rawValue: $rawValue,
+                        multiplier: $multiplier,
+                        dateTime: $dateTimeResult['dateTime'],
+                        ignoreEmptyCells: $ignoreEmptyCells,
+                        recordInvalid: true,
+                        items: $items,
+                        totalNew: $totalNew,
+                        totalUpdates: $totalUpdates,
+                        totalEmptyOrInvalid: $totalEmptyOrInvalid,
+                        totalFilledValues: $totalFilledValues,
+                    );
+                }
 
-                    // Check existing value
-                    $existing = ParameterValue::query()
-                        ->where('team_id', $team->id)
-                        ->where('parameter_id', $parameter->id)
-                        ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                        ->first();
-
-                    $isUpdate = $existing !== null;
-                    if ($isUpdate) {
-                        $totalUpdates++;
-                    } else {
-                        $totalNew++;
-                    }
-
-                    $items[] = [
-                        'sheet_name' => $currentSheetName,
-                        'cell' => $cellCoordinate,
-                        'system_id' => $parameter->monitored_system_id,
-                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                        'parameter_id' => $parameter->id,
-                        'parameter_name' => $parameter->name,
-                        'unit' => $parameter->unit,
-                        'raw_value' => $rawValue,
-                        'multiplier' => $multiplier,
-                        'final_value' => $finalValue,
-                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                        'measured_date' => $dateTime->format('Y-m-d'),
-                        'is_update' => $isUpdate,
-                        'existing_value' => $existing?->value,
-                        'status' => 'valid',
-                        'error_message' => null,
-                    ];
+                if (! empty($missingDateTimeErrors)) {
+                    $totalSkipped = array_sum($missingDateTimeErrors);
+                    $reasons = implode('; ', array_keys($missingDateTimeErrors));
+                    $warnings[] = "Aba '{$currentSheetName}': {$totalSkipped} medição(ões) deixada(s) de fora por data/hora ausente ou inválida ({$reasons}).";
                 }
             } elseif ($dateMode === 'horizontal_series') {
                 $dateRow = (int) ($sheetConfig['date_row'] ?? 1);
                 $timeRow = isset($sheetConfig['time_row']) && is_numeric($sheetConfig['time_row']) ? (int) $sheetConfig['time_row'] : null;
-                $timeCell = strtoupper(trim((string) ($sheetConfig['time_cell'] ?? '')));
+                $timeCell = trim((string) ($sheetConfig['time_cell'] ?? ''));
                 $allowedTimes = isset($sheetConfig['allowed_times']) && is_array($sheetConfig['allowed_times']) ? $sheetConfig['allowed_times'] : null;
-                $fallbackFixedTime = $timeCell && $sheet->cellExists($timeCell) ? $this->parseTimeValue($this->getEvaluatedCellValue($sheet->getCell($timeCell))) : null;
+                $fallbackFixedTime = $this->resolveSeriesFallbackTime($sheet, $timeCell);
                 $highestCol = $sheet->getHighestColumn();
                 $highestColIndex = Coordinate::columnIndexFromString($highestCol);
                 $columnDates = $this->resolveHorizontalColumnDates($sheet, $dateRow, $timeRow, $highestColIndex);
@@ -250,8 +223,6 @@ class ParseSpreadsheetPreviewAction
                             continue;
                         }
 
-                        $dateTime = $this->combineDateAndTime($colDate, $timeString);
-
                         foreach ($mappings as $mapping) {
                             $paramRow = isset($mapping['row']) && is_numeric($mapping['row']) ? (int) $mapping['row'] : null;
                             if (! $paramRow && ! empty($mapping['cell'])) {
@@ -270,83 +241,26 @@ class ParseSpreadsheetPreviewAction
                                 continue;
                             }
 
-                            $multiplier = (float) ($mapping['multiplier'] ?? 1.0);
-                            $rawValue = $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate));
-                            $numericValue = $this->normalizeNumericValue($rawValue);
+                            $effectiveDate = $this->normalizeFixedDate($mapping['fixed_date'] ?? null) ?? $sheetFixedDate ?? $colDate;
+                            $effectiveTime = $this->normalizeFixedTime($mapping['fixed_time'] ?? null) ?? $sheetFixedTime ?? $timeString;
+                            $dateTime = $this->combineDateAndTime($effectiveDate, $effectiveTime);
 
-                            if ($numericValue === null) {
-                                $isCellEmpty = $this->isCellEmpty($rawValue);
-
-                                if ($isCellEmpty && ! $ignoreEmptyCells) {
-                                    $existing = ParameterValue::query()
-                                        ->where('team_id', $team->id)
-                                        ->where('parameter_id', $parameter->id)
-                                        ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                        ->first();
-
-                                    $isUpdate = $existing !== null;
-                                    if ($isUpdate) {
-                                        $totalUpdates++;
-                                    } else {
-                                        $totalNew++;
-                                    }
-
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => $isUpdate,
-                                        'existing_value' => $existing?->value,
-                                        'status' => 'valid',
-                                        'error_message' => null,
-                                    ];
-                                }
-
-                                continue;
-                            }
-
-                            $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
-
-                            $existing = ParameterValue::query()
-                                ->where('team_id', $team->id)
-                                ->where('parameter_id', $parameter->id)
-                                ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                ->first();
-
-                            $isUpdate = $existing !== null;
-                            if ($isUpdate) {
-                                $totalUpdates++;
-                            } else {
-                                $totalNew++;
-                            }
-
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $actualCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => $finalValue,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => $isUpdate,
-                                'existing_value' => $existing?->value,
-                                'status' => 'valid',
-                                'error_message' => null,
-                            ];
+                            $this->appendEvaluatedItem(
+                                team: $team,
+                                parameter: $parameter,
+                                sheetName: $currentSheetName,
+                                coordinate: $actualCoordinate,
+                                rawValue: $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate)),
+                                multiplier: (float) ($mapping['multiplier'] ?? 1.0),
+                                dateTime: $dateTime,
+                                ignoreEmptyCells: $ignoreEmptyCells,
+                                recordInvalid: false,
+                                items: $items,
+                                totalNew: $totalNew,
+                                totalUpdates: $totalUpdates,
+                                totalEmptyOrInvalid: $totalEmptyOrInvalid,
+                                totalFilledValues: $totalFilledValues,
+                            );
                         }
                     }
                 } else {
@@ -400,7 +314,6 @@ class ParseSpreadsheetPreviewAction
                         }
 
                         $columnsProcessed++;
-                        $dateTime = $this->combineDateAndTime($targetDate, $timeString);
 
                         foreach ($mappings as $mapping) {
                             $paramRow = isset($mapping['row']) && is_numeric($mapping['row']) ? (int) $mapping['row'] : null;
@@ -420,103 +333,26 @@ class ParseSpreadsheetPreviewAction
                                 continue;
                             }
 
-                            $multiplier = (float) ($mapping['multiplier'] ?? 1.0);
-                            $rawValue = $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate));
-                            $numericValue = $this->normalizeNumericValue($rawValue);
+                            $effectiveDate = $this->normalizeFixedDate($mapping['fixed_date'] ?? null) ?? $sheetFixedDate ?? $targetDate;
+                            $effectiveTime = $this->normalizeFixedTime($mapping['fixed_time'] ?? null) ?? $sheetFixedTime ?? $timeString;
+                            $dateTime = $this->combineDateAndTime($effectiveDate, $effectiveTime);
 
-                            if ($numericValue === null) {
-                                $isCellEmpty = $this->isCellEmpty($rawValue);
-
-                                if ($isCellEmpty && ! $ignoreEmptyCells) {
-                                    $existing = ParameterValue::query()
-                                        ->where('team_id', $team->id)
-                                        ->where('parameter_id', $parameter->id)
-                                        ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                        ->first();
-
-                                    $isUpdate = $existing !== null;
-                                    if ($isUpdate) {
-                                        $totalUpdates++;
-                                    } else {
-                                        $totalNew++;
-                                    }
-
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => $isUpdate,
-                                        'existing_value' => $existing?->value,
-                                        'status' => 'valid',
-                                        'error_message' => null,
-                                    ];
-                                } else {
-                                    $totalEmptyOrInvalid++;
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => false,
-                                        'existing_value' => null,
-                                        'status' => 'empty_or_invalid',
-                                        'error_message' => $isCellEmpty ? 'Célula vazia' : 'Conteúdo não numérico',
-                                    ];
-                                }
-
-                                continue;
-                            }
-
-                            $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
-
-                            $existing = ParameterValue::query()
-                                ->where('team_id', $team->id)
-                                ->where('parameter_id', $parameter->id)
-                                ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                ->first();
-
-                            $isUpdate = $existing !== null;
-                            if ($isUpdate) {
-                                $totalUpdates++;
-                            } else {
-                                $totalNew++;
-                            }
-
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $actualCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => $finalValue,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => $isUpdate,
-                                'existing_value' => $existing?->value,
-                                'status' => 'valid',
-                                'error_message' => null,
-                            ];
+                            $this->appendEvaluatedItem(
+                                team: $team,
+                                parameter: $parameter,
+                                sheetName: $currentSheetName,
+                                coordinate: $actualCoordinate,
+                                rawValue: $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate)),
+                                multiplier: (float) ($mapping['multiplier'] ?? 1.0),
+                                dateTime: $dateTime,
+                                ignoreEmptyCells: $ignoreEmptyCells,
+                                recordInvalid: true,
+                                items: $items,
+                                totalNew: $totalNew,
+                                totalUpdates: $totalUpdates,
+                                totalEmptyOrInvalid: $totalEmptyOrInvalid,
+                                totalFilledValues: $totalFilledValues,
+                            );
                         }
                     }
 
@@ -529,9 +365,9 @@ class ParseSpreadsheetPreviewAction
                 // Vertical series or legacy upload_date_match / all_dates_scan
                 $dateCol = strtoupper(trim((string) ($sheetConfig['date_column'] ?? 'A')));
                 $timeCol = isset($sheetConfig['time_column']) && ! empty($sheetConfig['time_column']) ? strtoupper(trim((string) $sheetConfig['time_column'])) : null;
-                $timeCell = strtoupper(trim((string) ($sheetConfig['time_cell'] ?? '')));
+                $timeCell = trim((string) ($sheetConfig['time_cell'] ?? ''));
                 $allowedTimes = isset($sheetConfig['allowed_times']) && is_array($sheetConfig['allowed_times']) ? $sheetConfig['allowed_times'] : null;
-                $fallbackFixedTime = $timeCell && $sheet->cellExists($timeCell) ? $this->parseTimeValue($this->getEvaluatedCellValue($sheet->getCell($timeCell))) : null;
+                $fallbackFixedTime = $this->resolveSeriesFallbackTime($sheet, $timeCell);
                 $highestRow = $sheet->getHighestRow();
 
                 if ($isAllDates) {
@@ -565,8 +401,6 @@ class ParseSpreadsheetPreviewAction
                             continue;
                         }
 
-                        $dateTime = $this->combineDateAndTime($rowDate, $timeString);
-
                         foreach ($mappings as $mapping) {
                             $paramCol = isset($mapping['column']) ? strtoupper(trim((string) $mapping['column'])) : null;
                             if (! $paramCol && ! empty($mapping['cell'])) {
@@ -585,83 +419,26 @@ class ParseSpreadsheetPreviewAction
                                 continue;
                             }
 
-                            $multiplier = (float) ($mapping['multiplier'] ?? 1.0);
-                            $rawValue = $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate));
-                            $numericValue = $this->normalizeNumericValue($rawValue);
+                            $effectiveDate = $this->normalizeFixedDate($mapping['fixed_date'] ?? null) ?? $sheetFixedDate ?? $rowDate;
+                            $effectiveTime = $this->normalizeFixedTime($mapping['fixed_time'] ?? null) ?? $sheetFixedTime ?? $timeString;
+                            $dateTime = $this->combineDateAndTime($effectiveDate, $effectiveTime);
 
-                            if ($numericValue === null) {
-                                $isCellEmpty = $this->isCellEmpty($rawValue);
-
-                                if ($isCellEmpty && ! $ignoreEmptyCells) {
-                                    $existing = ParameterValue::query()
-                                        ->where('team_id', $team->id)
-                                        ->where('parameter_id', $parameter->id)
-                                        ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                        ->first();
-
-                                    $isUpdate = $existing !== null;
-                                    if ($isUpdate) {
-                                        $totalUpdates++;
-                                    } else {
-                                        $totalNew++;
-                                    }
-
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => $isUpdate,
-                                        'existing_value' => $existing?->value,
-                                        'status' => 'valid',
-                                        'error_message' => null,
-                                    ];
-                                }
-
-                                continue;
-                            }
-
-                            $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
-
-                            $existing = ParameterValue::query()
-                                ->where('team_id', $team->id)
-                                ->where('parameter_id', $parameter->id)
-                                ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                ->first();
-
-                            $isUpdate = $existing !== null;
-                            if ($isUpdate) {
-                                $totalUpdates++;
-                            } else {
-                                $totalNew++;
-                            }
-
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $actualCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => $finalValue,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => $isUpdate,
-                                'existing_value' => $existing?->value,
-                                'status' => 'valid',
-                                'error_message' => null,
-                            ];
+                            $this->appendEvaluatedItem(
+                                team: $team,
+                                parameter: $parameter,
+                                sheetName: $currentSheetName,
+                                coordinate: $actualCoordinate,
+                                rawValue: $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate)),
+                                multiplier: (float) ($mapping['multiplier'] ?? 1.0),
+                                dateTime: $dateTime,
+                                ignoreEmptyCells: $ignoreEmptyCells,
+                                recordInvalid: false,
+                                items: $items,
+                                totalNew: $totalNew,
+                                totalUpdates: $totalUpdates,
+                                totalEmptyOrInvalid: $totalEmptyOrInvalid,
+                                totalFilledValues: $totalFilledValues,
+                            );
                         }
                     }
                 } else {
@@ -723,7 +500,6 @@ class ParseSpreadsheetPreviewAction
                         }
 
                         $rowsProcessed++;
-                        $dateTime = $this->combineDateAndTime($targetDate, $timeString);
 
                         foreach ($mappings as $mapping) {
                             $paramCol = isset($mapping['column']) ? strtoupper(trim((string) $mapping['column'])) : null;
@@ -743,103 +519,26 @@ class ParseSpreadsheetPreviewAction
                                 continue;
                             }
 
-                            $multiplier = (float) ($mapping['multiplier'] ?? 1.0);
-                            $rawValue = $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate));
-                            $numericValue = $this->normalizeNumericValue($rawValue);
+                            $effectiveDate = $this->normalizeFixedDate($mapping['fixed_date'] ?? null) ?? $sheetFixedDate ?? $targetDate;
+                            $effectiveTime = $this->normalizeFixedTime($mapping['fixed_time'] ?? null) ?? $sheetFixedTime ?? $timeString;
+                            $dateTime = $this->combineDateAndTime($effectiveDate, $effectiveTime);
 
-                            if ($numericValue === null) {
-                                $isCellEmpty = $this->isCellEmpty($rawValue);
-
-                                if ($isCellEmpty && ! $ignoreEmptyCells) {
-                                    $existing = ParameterValue::query()
-                                        ->where('team_id', $team->id)
-                                        ->where('parameter_id', $parameter->id)
-                                        ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                        ->first();
-
-                                    $isUpdate = $existing !== null;
-                                    if ($isUpdate) {
-                                        $totalUpdates++;
-                                    } else {
-                                        $totalNew++;
-                                    }
-
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => $isUpdate,
-                                        'existing_value' => $existing?->value,
-                                        'status' => 'valid',
-                                        'error_message' => null,
-                                    ];
-                                } else {
-                                    $totalEmptyOrInvalid++;
-                                    $items[] = [
-                                        'sheet_name' => $currentSheetName,
-                                        'cell' => $actualCoordinate,
-                                        'system_id' => $parameter->monitored_system_id,
-                                        'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                        'parameter_id' => $parameter->id,
-                                        'parameter_name' => $parameter->name,
-                                        'unit' => $parameter->unit,
-                                        'raw_value' => $rawValue,
-                                        'multiplier' => $multiplier,
-                                        'final_value' => null,
-                                        'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                        'measured_date' => $dateTime->format('Y-m-d'),
-                                        'is_update' => false,
-                                        'existing_value' => null,
-                                        'status' => 'empty_or_invalid',
-                                        'error_message' => $isCellEmpty ? 'Célula vazia' : 'Conteúdo não numérico',
-                                    ];
-                                }
-
-                                continue;
-                            }
-
-                            $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
-
-                            $existing = ParameterValue::query()
-                                ->where('team_id', $team->id)
-                                ->where('parameter_id', $parameter->id)
-                                ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
-                                ->first();
-
-                            $isUpdate = $existing !== null;
-                            if ($isUpdate) {
-                                $totalUpdates++;
-                            } else {
-                                $totalNew++;
-                            }
-
-                            $items[] = [
-                                'sheet_name' => $currentSheetName,
-                                'cell' => $actualCoordinate,
-                                'system_id' => $parameter->monitored_system_id,
-                                'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
-                                'parameter_id' => $parameter->id,
-                                'parameter_name' => $parameter->name,
-                                'unit' => $parameter->unit,
-                                'raw_value' => $rawValue,
-                                'multiplier' => $multiplier,
-                                'final_value' => $finalValue,
-                                'measured_at' => $dateTime->format('Y-m-d H:i:s'),
-                                'measured_date' => $dateTime->format('Y-m-d'),
-                                'is_update' => $isUpdate,
-                                'existing_value' => $existing?->value,
-                                'status' => 'valid',
-                                'error_message' => null,
-                            ];
+                            $this->appendEvaluatedItem(
+                                team: $team,
+                                parameter: $parameter,
+                                sheetName: $currentSheetName,
+                                coordinate: $actualCoordinate,
+                                rawValue: $this->getEvaluatedCellValue($sheet->getCell($actualCoordinate)),
+                                multiplier: (float) ($mapping['multiplier'] ?? 1.0),
+                                dateTime: $dateTime,
+                                ignoreEmptyCells: $ignoreEmptyCells,
+                                recordInvalid: true,
+                                items: $items,
+                                totalNew: $totalNew,
+                                totalUpdates: $totalUpdates,
+                                totalEmptyOrInvalid: $totalEmptyOrInvalid,
+                                totalFilledValues: $totalFilledValues,
+                            );
                         }
                     }
 
@@ -856,6 +555,8 @@ class ParseSpreadsheetPreviewAction
             'total_new' => $totalNew,
             'total_updates' => $totalUpdates,
             'total_empty_or_invalid' => $totalEmptyOrInvalid,
+            'total_filled_values' => $totalFilledValues,
+            'total_missing_datetime' => $totalMissingDateTime,
             'items' => $items,
             'warnings' => $warnings,
             'sheets_found' => $sheetNames,
@@ -887,28 +588,293 @@ class ParseSpreadsheetPreviewAction
         }
     }
 
-    protected function extractDateTimeFromCells(Worksheet $sheet, string $dateCell, string $timeCell, ?string $fallbackDate): Carbon
-    {
-        $date = null;
-        if (! empty($dateCell) && $sheet->cellExists($dateCell)) {
-            $rawDate = $this->getEvaluatedCellValue($sheet->getCell($dateCell));
-            $date = $this->parseDateValue($rawDate);
+    /**
+     * Evaluate a parsed cell value and append it to the preview items list.
+     *
+     * @param  array<int, array{
+     *     sheet_name: string,
+     *     cell: string,
+     *     system_id: int,
+     *     system_name: string,
+     *     parameter_id: int,
+     *     parameter_name: string,
+     *     parameter_category: string|null,
+     *     unit: string|null,
+     *     raw_value: mixed,
+     *     multiplier: float,
+     *     final_value: float|null,
+     *     measured_at: string|null,
+     *     measured_date: string|null,
+     *     is_update: bool,
+     *     existing_value: float|null,
+     *     status: string,
+     *     error_message: string|null,
+     * }>  $items
+     */
+    protected function appendEvaluatedItem(
+        Team $team,
+        Parameter $parameter,
+        string $sheetName,
+        string $coordinate,
+        mixed $rawValue,
+        float $multiplier,
+        Carbon $dateTime,
+        bool $ignoreEmptyCells,
+        bool $recordInvalid,
+        array &$items,
+        int &$totalNew,
+        int &$totalUpdates,
+        int &$totalEmptyOrInvalid,
+        int &$totalFilledValues,
+    ): void {
+        $numericValue = $this->normalizeNumericValue($rawValue);
+
+        if ($numericValue === null) {
+            $isCellEmpty = $this->isCellEmpty($rawValue);
+
+            if ($isCellEmpty && ! $ignoreEmptyCells) {
+                $existing = ParameterValue::query()
+                    ->where('team_id', $team->id)
+                    ->where('parameter_id', $parameter->id)
+                    ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
+                    ->first();
+
+                $isUpdate = $existing !== null;
+                if ($isUpdate) {
+                    $totalUpdates++;
+                } else {
+                    $totalNew++;
+                }
+
+                $items[] = [
+                    'sheet_name' => $sheetName,
+                    'cell' => $coordinate,
+                    'system_id' => $parameter->monitored_system_id,
+                    'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
+                    'parameter_id' => $parameter->id,
+                    'parameter_name' => $parameter->name,
+                    'parameter_category' => $parameter->category?->value,
+                    'unit' => $parameter->unit,
+                    'raw_value' => $rawValue,
+                    'multiplier' => $multiplier,
+                    'final_value' => null,
+                    'measured_at' => $dateTime->format('Y-m-d H:i:s'),
+                    'measured_date' => $dateTime->format('Y-m-d'),
+                    'is_update' => $isUpdate,
+                    'existing_value' => $existing?->value,
+                    'status' => 'valid',
+                    'error_message' => null,
+                ];
+            } elseif ($recordInvalid) {
+                $totalEmptyOrInvalid++;
+                $items[] = [
+                    'sheet_name' => $sheetName,
+                    'cell' => $coordinate,
+                    'system_id' => $parameter->monitored_system_id,
+                    'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
+                    'parameter_id' => $parameter->id,
+                    'parameter_name' => $parameter->name,
+                    'parameter_category' => $parameter->category?->value,
+                    'unit' => $parameter->unit,
+                    'raw_value' => $rawValue,
+                    'multiplier' => $multiplier,
+                    'final_value' => null,
+                    'measured_at' => $dateTime->format('Y-m-d H:i:s'),
+                    'measured_date' => $dateTime->format('Y-m-d'),
+                    'is_update' => false,
+                    'existing_value' => null,
+                    'status' => 'empty_or_invalid',
+                    'error_message' => $isCellEmpty ? 'Célula vazia' : 'Conteúdo não numérico',
+                ];
+            }
+
+            return;
         }
+
+        $finalValue = round($numericValue * $multiplier, $parameter->decimals ?? 4);
+        $totalFilledValues++;
+
+        $existing = ParameterValue::query()
+            ->where('team_id', $team->id)
+            ->where('parameter_id', $parameter->id)
+            ->where('measured_at', $dateTime->format('Y-m-d H:i:s'))
+            ->first();
+
+        $isUpdate = $existing !== null;
+        if ($isUpdate) {
+            $totalUpdates++;
+        } else {
+            $totalNew++;
+        }
+
+        $items[] = [
+            'sheet_name' => $sheetName,
+            'cell' => $coordinate,
+            'system_id' => $parameter->monitored_system_id,
+            'system_name' => $parameter->monitoredSystem?->name ?? 'Sistema',
+            'parameter_id' => $parameter->id,
+            'parameter_name' => $parameter->name,
+            'parameter_category' => $parameter->category?->value,
+            'unit' => $parameter->unit,
+            'raw_value' => $rawValue,
+            'multiplier' => $multiplier,
+            'final_value' => $finalValue,
+            'measured_at' => $dateTime->format('Y-m-d H:i:s'),
+            'measured_date' => $dateTime->format('Y-m-d'),
+            'is_update' => $isUpdate,
+            'existing_value' => $existing?->value,
+            'status' => 'valid',
+            'error_message' => null,
+        ];
+    }
+
+    /**
+     * Resolve date and time for cell_reference mappings following precedence:
+     * fixed config values > spreadsheet cells > fallback date (only when date_cell is not configured).
+     *
+     * @return array{dateTime: Carbon|null, error: string|null}
+     */
+    protected function resolveCellReferenceDateTime(
+        Worksheet $sheet,
+        string $dateCell,
+        string $timeCell,
+        ?Carbon $fixedDate,
+        ?string $fixedTime,
+        ?string $fallbackDate,
+    ): array {
+        $date = $fixedDate?->copy();
 
         if (! $date) {
-            $date = $fallbackDate ? Carbon::parse($fallbackDate) : Carbon::today();
-        }
+            if ($dateCell !== '') {
+                if ($this->isCellCoordinate($dateCell)) {
+                    $upperDateCell = strtoupper($dateCell);
+                    if ($sheet->cellExists($upperDateCell)) {
+                        $rawDate = $this->getEvaluatedCellValue($sheet->getCell($upperDateCell));
+                        $date = $this->parseDateValue($rawDate);
+                    }
 
-        $timeString = '00:00:00';
-        if (! empty($timeCell) && $sheet->cellExists($timeCell)) {
-            $rawTime = $this->getEvaluatedCellValue($sheet->getCell($timeCell));
-            $parsedTime = $this->parseTimeValue($rawTime) ?? $this->extractTimeFromDateValue($rawTime);
-            if ($parsedTime) {
-                $timeString = $parsedTime;
+                    if (! $date) {
+                        return [
+                            'dateTime' => null,
+                            'error' => "Célula de data ({$upperDateCell}) vazia ou inválida",
+                        ];
+                    }
+                } else {
+                    $date = $this->parseDateValue($dateCell);
+                    if (! $date) {
+                        return [
+                            'dateTime' => null,
+                            'error' => "Referência de data ({$dateCell}) inválida",
+                        ];
+                    }
+                }
+            } elseif (! empty($fallbackDate)) {
+                $date = Carbon::parse($fallbackDate)->startOfDay();
+            } else {
+                return [
+                    'dateTime' => null,
+                    'error' => 'Data de medição não informada',
+                ];
             }
         }
 
-        return $this->combineDateAndTime($date, $timeString);
+        $timeString = $fixedTime;
+
+        if ($timeString === null) {
+            if ($timeCell !== '') {
+                if ($this->isCellCoordinate($timeCell)) {
+                    $upperTimeCell = strtoupper($timeCell);
+                    if ($sheet->cellExists($upperTimeCell)) {
+                        $rawTime = $this->getEvaluatedCellValue($sheet->getCell($upperTimeCell));
+                        $timeString = $this->parseTimeValue($rawTime) ?? $this->extractTimeFromDateValue($rawTime);
+                    }
+
+                    if ($timeString === null) {
+                        return [
+                            'dateTime' => null,
+                            'error' => "Célula de hora ({$upperTimeCell}) vazia ou inválida",
+                        ];
+                    }
+                } else {
+                    $timeString = $this->normalizeFixedTime($timeCell);
+                    if ($timeString === null) {
+                        return [
+                            'dateTime' => null,
+                            'error' => "Referência de hora ({$timeCell}) inválida",
+                        ];
+                    }
+                }
+            } else {
+                $timeString = '00:00:00';
+            }
+        }
+
+        return [
+            'dateTime' => $this->combineDateAndTime($date, $timeString),
+            'error' => null,
+        ];
+    }
+
+    protected function resolveSeriesFallbackTime(Worksheet $sheet, string $timeCell): ?string
+    {
+        if ($timeCell === '') {
+            return null;
+        }
+
+        if ($this->isCellCoordinate($timeCell)) {
+            $upper = strtoupper($timeCell);
+
+            return $sheet->cellExists($upper)
+                ? $this->parseTimeValue($this->getEvaluatedCellValue($sheet->getCell($upper)))
+                : null;
+        }
+
+        return $this->normalizeFixedTime($timeCell);
+    }
+
+    protected function isCellCoordinate(string $value): bool
+    {
+        return preg_match('/^[A-Z]{1,3}\d+$/', strtoupper(trim($value))) === 1;
+    }
+
+    protected function normalizeFixedDate(mixed $value): ?Carbon
+    {
+        if (! is_string($value) && ! is_numeric($value)) {
+            return null;
+        }
+
+        $trimmed = trim((string) $value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        return $this->parseDateValue($trimmed);
+    }
+
+    protected function normalizeFixedTime(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/', $trimmed, $matches) !== 1) {
+            return null;
+        }
+
+        $h = (int) $matches[1];
+        $m = (int) $matches[2];
+        $s = isset($matches[3]) ? (int) $matches[3] : 0;
+
+        if ($h < 0 || $h > 23 || $m < 0 || $m > 59 || $s < 0 || $s > 59) {
+            return null;
+        }
+
+        return sprintf('%02d:%02d:%02d', $h, $m, $s);
     }
 
     /**

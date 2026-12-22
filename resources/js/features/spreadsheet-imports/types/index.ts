@@ -1,9 +1,13 @@
+import type { ParameterCategory } from '@/shared/types';
+
 export interface CellMapping {
     cell: string;
     monitored_system_id: number;
     parameter_id: number;
     date_cell?: string;
     time_cell?: string;
+    fixed_date?: string | null;
+    fixed_time?: string | null;
     multiplier: number;
     description?: string;
     row_or_col?: number | string;
@@ -21,6 +25,8 @@ export interface SheetConfig {
         | 'all_dates_scan';
     date_cell?: string;
     time_cell?: string;
+    fixed_date?: string | null;
+    fixed_time?: string | null;
     date_column?: string;
     date_row?: number | string | null;
     time_column?: string | null;
@@ -62,8 +68,10 @@ export interface SpreadsheetImportBatchItem {
     file_name: string;
     file_path?: string | null;
     reference_date?: string | null;
+    reference_dates?: string[] | null;
     status: 'completed' | 'reverted' | 'failed';
     saved_values_count: number;
+    filled_values_count?: number | null;
     created_at: string;
     reverted_at?: string | null;
     team?: { id: number; name: string; slug: string };
@@ -95,12 +103,13 @@ export interface PreviewItem {
     system_name: string;
     parameter_id: number;
     parameter_name: string;
+    parameter_category?: ParameterCategory | string | null;
     unit: string | null;
     raw_value: unknown;
     multiplier: number;
     final_value: number | null;
-    measured_at: string;
-    measured_date: string;
+    measured_at: string | null;
+    measured_date: string | null;
     is_update: boolean;
     existing_value: number | null;
     status: 'valid' | 'empty_or_invalid';
@@ -112,6 +121,8 @@ export interface PreviewResponse {
     total_new: number;
     total_updates: number;
     total_empty_or_invalid: number;
+    total_filled_values?: number;
+    total_missing_datetime?: number;
     items: PreviewItem[];
     warnings: string[];
     sheets_found: string[];

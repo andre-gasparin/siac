@@ -78,6 +78,7 @@ class SpreadsheetImportController extends Controller
                     $subQuery
                         ->where('file_name', 'like', $search)
                         ->orWhere('reference_date', 'like', $search)
+                        ->orWhere('reference_dates', 'like', $search)
                         ->orWhere('created_at', 'like', $search)
                         ->orWhereHas('template', fn ($q) => $q->where('name', 'like', $search))
                         ->orWhereHas('user', fn ($q) => $q->where('name', 'like', $search))
@@ -87,6 +88,7 @@ class SpreadsheetImportController extends Controller
                         $dateLike = "%{$normalizedDate}%";
                         $subQuery
                             ->orWhere('reference_date', 'like', $dateLike)
+                            ->orWhere('reference_dates', 'like', $dateLike)
                             ->orWhere('created_at', 'like', $dateLike);
                     }
                 });
@@ -104,8 +106,10 @@ class SpreadsheetImportController extends Controller
                     'file_name',
                     'file_path',
                     'reference_date',
+                    'reference_dates',
                     'status',
                     'saved_values_count',
+                    'filled_values_count',
                     'reverted_at',
                     'reverted_by',
                     'created_at',
@@ -315,6 +319,10 @@ class SpreadsheetImportController extends Controller
         $totalNew = $summary['total_new'] ?? count(array_filter($items, fn ($i) => empty($i['is_update']) && ($i['status'] ?? '') === 'valid'));
         $totalUpdates = $summary['total_updates'] ?? count(array_filter($items, fn ($i) => ! empty($i['is_update'])));
         $totalInvalid = $summary['total_empty_or_invalid'] ?? count(array_filter($items, fn ($i) => ($i['status'] ?? '') === 'empty_or_invalid'));
+        $totalFilledValues = $summary['total_filled_values'] ?? ($batch->filled_values_count ?? count(array_filter(
+            $items,
+            fn ($i) => ($i['status'] ?? 'valid') !== 'empty_or_invalid' && ($i['final_value'] ?? null) !== null,
+        )));
 
         return response()->json([
             'success' => true,
@@ -326,6 +334,7 @@ class SpreadsheetImportController extends Controller
                 'total_new' => $totalNew,
                 'total_updates' => $totalUpdates,
                 'total_empty_or_invalid' => $totalInvalid,
+                'total_filled_values' => $totalFilledValues,
                 'warnings' => [],
                 'items' => $items,
             ],
@@ -394,6 +403,7 @@ class SpreadsheetImportController extends Controller
                 'parameter_id' => $paramId,
                 'system_name' => $param?->monitoredSystem?->name ?? 'Sistema',
                 'parameter_name' => $param?->name ?? "Parâmetro #{$paramId}",
+                'parameter_category' => $param?->category?->value,
                 'unit' => $param?->unit ?? '',
                 'sheet_name' => '-',
                 'cell' => '-',

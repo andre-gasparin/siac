@@ -501,3 +501,32 @@ test('history status filter combines with search and team filter', function () {
         ->where('historyFilters.search', 'lote_')
     );
 });
+
+test('history exposes filled_values_count and multi-date reference_dates and searches across reference_dates', function () {
+    SpreadsheetImportBatch::create([
+        'team_id' => $this->team1->id,
+        'user_id' => $this->user->id,
+        'spreadsheet_template_id' => $this->template1->id,
+        'file_name' => 'innova_multi_datas.xlsx',
+        'reference_date' => null,
+        'reference_dates' => ['2026-12-20', '2026-12-21'],
+        'status' => 'completed',
+        'saved_values_count' => 1000,
+        'filled_values_count' => 500,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.index', [
+            'current_team' => $this->team1->slug,
+            'history_search' => '20/12/2026',
+        ]));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->has('batches.data', 1)
+        ->where('batches.data.0.file_name', 'innova_multi_datas.xlsx')
+        ->where('batches.data.0.saved_values_count', 1000)
+        ->where('batches.data.0.filled_values_count', 500)
+        ->where('batches.data.0.reference_dates', ['2026-12-20', '2026-12-21'])
+    );
+});

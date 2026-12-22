@@ -1,8 +1,10 @@
 <?php
 
+use App\Features\Teams\Enums\ParameterCategory;
 use App\Models\MonitoredSystem;
 use App\Models\Parameter;
 use App\Models\ParameterValue;
+use App\Models\SpreadsheetImportBatch;
 use App\Models\SpreadsheetTemplate;
 use App\Models\Team;
 use App\Models\User;
@@ -1377,4 +1379,364 @@ test('formula cells use the value cached by Excel when the function cannot be ca
     expect($items[0]['status'])->toBe('valid');
     expect($items[0]['final_value'])->toEqual(7.73);
     expect($items[0]['measured_at'])->toBe('2026-12-07 08:40:00');
+});
+
+test('supports mapping multiple parameters to the same cell and reverts both cleanly', function () {
+    $secondSystem = MonitoredSystem::create([
+        'team_id' => $this->team->id,
+        'name' => 'Vapor',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+
+    $secondParam = Parameter::create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $secondSystem->id,
+        'name' => 'pH Vapor',
+        'category' => ParameterCategory::Online,
+        'unit' => 'pH',
+        'decimals' => 2,
+        'is_active' => true,
+    ]);
+
+    $this->paramPh->update(['category' => ParameterCategory::Lab]);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Multiplo Destino',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'index',
+                    'sheet_identifier_value' => 1,
+                    'sheet_name' => 'Caldeira',
+                    'date_mode' => 'cell_reference',
+                    'date_cell' => 'B6',
+                    'time_cell' => 'C7',
+                    'mappings' => [
+                        [
+                            'cell' => 'D7',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                        [
+                            'cell' => 'D7',
+                            'monitored_system_id' => $secondSystem->id,
+                            'parameter_id' => $secondParam->id,
+                            'multiplier' => 10.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $previewResp = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => createTestExcelFile(),
+        ]);
+
+    $previewResp->assertOk();
+    $items = $previewResp->json('preview.items');
+    expect($items)->toHaveCount(2);
+    expect($items[0]['parameter_id'])->toBe($this->paramPh->id);
+    expect($items[0]['parameter_category'])->toBe('LAB');
+    expect($items[0]['final_value'])->toEqual(9.45);
+    expect($items[1]['parameter_id'])->toBe($secondParam->id);
+    expect($items[1]['parameter_category'])->toBe('ON');
+    expect($items[1]['final_value'])->toEqual(94.5);
+
+    $execResp = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.execute', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file_name' => 'multi.xlsx',
+            'items' => $items,
+        ]);
+
+    $execResp->assertOk();
+    $batchId = $execResp->json('data.batch_id');
+
+    $this->assertDatabaseHas('parameter_values', [
+        'parameter_id' => $this->paramPh->id,
+        'value' => 9.45,
+    ]);
+    $this->assertDatabaseHas('parameter_values', [
+        'parameter_id' => $secondParam->id,
+        'value' => 94.5,
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.revert', [
+            'current_team' => $this->team->slug,
+            'batch' => $batchId,
+        ]))
+        ->assertOk();
+
+    $this->assertDatabaseMissing('parameter_values', ['parameter_id' => $this->paramPh->id]);
+    $this->assertDatabaseMissing('parameter_values', ['parameter_id' => $secondParam->id]);
+});
+
+test('applies fixed time and fixed date overrides with cell > sheet > spreadsheet precedence', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Resultados Lab');
+    $sheet->setCellValue('B2', '21/12/2026');
+    $sheet->setCellValue('C5', '08:40');
+    $sheet->setCellValue('G5', 7.5);
+    $sheet->setCellValue('H5', 120.0);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_fixed_dt_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'fixed_dt.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Hora Fixa',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'Resultados Lab',
+                    'sheet_name' => 'Resultados Lab',
+                    'date_mode' => 'cell_reference',
+                    'date_cell' => 'B2',
+                    'time_cell' => 'C5',
+                    'fixed_time' => '09:00',
+                    'mappings' => [
+                        [
+                            // Inherits sheet fixed_time (09:00) over C5 (08:40)
+                            'cell' => 'G5',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                        [
+                            // Cell-level fixed_date + fixed_time overrides both sheet fixed_time and B2
+                            'cell' => 'H5',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramCond->id,
+                            'fixed_date' => '2026-12-20',
+                            'fixed_time' => '11:30',
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+    $items = $response->json('preview.items');
+    expect($items)->toHaveCount(2);
+    expect($items[0]['measured_at'])->toBe('2026-12-21 09:00:00');
+    expect($items[1]['measured_at'])->toBe('2026-12-20 11:30:00');
+});
+
+test('sheet fixed_time applies to series without filtering rows out', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('LabSerie');
+    $sheet->setCellValue('A1', 'Data');
+    $sheet->setCellValue('B1', 'Hora');
+    $sheet->setCellValue('C1', 'pH');
+    $sheet->setCellValue('A2', '20/12/2026');
+    $sheet->setCellValue('B2', '08:40');
+    $sheet->setCellValue('C2', 7.2);
+    $sheet->setCellValue('A3', '21/12/2026');
+    $sheet->setCellValue('B3', '09:10');
+    $sheet->setCellValue('C3', 7.4);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_series_fixed_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'series_fixed.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Serie Hora Fixa',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_identifier_type' => 'name',
+                    'sheet_identifier_value' => 'LabSerie',
+                    'sheet_name' => 'LabSerie',
+                    'date_mode' => 'vertical_series',
+                    'date_column' => 'A',
+                    'time_column' => 'B',
+                    'fixed_time' => '09:00',
+                    'mappings' => [
+                        [
+                            'cell' => 'C2',
+                            'row_or_col' => 'C',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'date_scope' => 'all',
+            'file' => $file,
+        ]);
+
+    $response->assertOk();
+    $items = $response->json('preview.items');
+    expect($items)->toHaveCount(2);
+    expect($items[0]['measured_at'])->toBe('2026-12-20 09:00:00');
+    expect($items[1]['measured_at'])->toBe('2026-12-21 09:00:00');
+});
+
+test('leaves out items with missing time cell in cell_reference mode and summarizes warning while saving valid items', function () {
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Caldeira');
+    $sheet->setCellValue('B6', '25/08/2026');
+    $sheet->setCellValue('C7', '14:30');
+    // C8 intentionally empty
+    $sheet->setCellValue('D7', 9.45);
+    $sheet->setCellValue('D8', 120.0);
+
+    $tempFile = tempnam(sys_get_temp_dir(), 'test_missing_time_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($tempFile);
+    $file = new UploadedFile($tempFile, 'missing_time.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Hora Ausente',
+        'config' => [
+            'version' => 1,
+            'sheets' => [
+                [
+                    'sheet_name' => 'Caldeira',
+                    'date_mode' => 'cell_reference',
+                    'date_cell' => 'B6',
+                    'mappings' => [
+                        [
+                            'cell' => 'D7',
+                            'time_cell' => 'C7',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramPh->id,
+                            'multiplier' => 1.0,
+                        ],
+                        [
+                            'cell' => 'D8',
+                            'time_cell' => 'C8',
+                            'monitored_system_id' => $this->system->id,
+                            'parameter_id' => $this->paramCond->id,
+                            'multiplier' => 1.0,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'is_active' => true,
+    ]);
+
+    $previewResp = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.preview', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file' => $file,
+        ]);
+
+    $previewResp->assertOk();
+    expect($previewResp->json('preview.total_missing_datetime'))->toBe(1);
+    expect($previewResp->json('preview.warnings.0'))->toContain('Célula de hora (C8) vazia ou inválida');
+
+    $items = $previewResp->json('preview.items');
+    expect($items[0]['status'])->toBe('valid');
+    expect($items[1]['status'])->toBe('empty_or_invalid');
+    expect($items[1]['measured_at'])->toBeNull();
+    expect($items[1]['error_message'])->toContain('C8');
+
+    // Executing with the full preview items array succeeds and imports only the valid item
+    $execResp = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.execute', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file_name' => 'missing_time.xlsx',
+            'items' => $items,
+        ]);
+
+    $execResp->assertOk();
+    expect($execResp->json('data.saved_count'))->toBe(1);
+    $this->assertDatabaseHas('parameter_values', [
+        'parameter_id' => $this->paramPh->id,
+        'measured_at' => '2026-08-25 14:30:00',
+    ]);
+    $this->assertDatabaseMissing('parameter_values', [
+        'parameter_id' => $this->paramCond->id,
+    ]);
+});
+
+test('persists filled_values_count separately from saved_values_count and stores all distinct reference_dates', function () {
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Modelo Historico Completo',
+        'config' => ['version' => 1, 'sheets' => []],
+        'is_active' => true,
+    ]);
+
+    $items = [
+        [
+            'system_id' => $this->system->id,
+            'parameter_id' => $this->paramPh->id,
+            'final_value' => 7.45,
+            'measured_at' => '2026-12-20 09:00:00',
+            'measured_date' => '2026-12-20',
+            'status' => 'valid',
+        ],
+        [
+            'system_id' => $this->system->id,
+            'parameter_id' => $this->paramCond->id,
+            'final_value' => null,
+            'measured_at' => '2026-12-20 09:00:00',
+            'measured_date' => '2026-12-20',
+            'status' => 'valid',
+        ],
+        [
+            'system_id' => $this->system->id,
+            'parameter_id' => $this->paramPh->id,
+            'final_value' => 7.60,
+            'measured_at' => '2026-12-21 09:00:00',
+            'measured_date' => '2026-12-21',
+            'status' => 'valid',
+        ],
+    ];
+
+    $execResp = $this->actingAs($this->user)
+        ->postJson(route('spreadsheet-imports.execute', ['current_team' => $this->team->slug]), [
+            'spreadsheet_template_id' => $template->id,
+            'file_name' => 'innova_dois_dias.xlsx',
+            'reference_date' => null,
+            'items' => $items,
+        ]);
+
+    $execResp->assertOk();
+    expect($execResp->json('data.saved_count'))->toBe(3);
+    expect($execResp->json('data.filled_values_count'))->toBe(2);
+
+    $batch = SpreadsheetImportBatch::findOrFail($execResp->json('data.batch_id'));
+    expect($batch->saved_values_count)->toBe(3);
+    expect($batch->filled_values_count)->toBe(2);
+    expect($batch->reference_dates)->toBe(['2026-12-20', '2026-12-21']);
+    expect($batch->snapshot['summary']['total_filled_values'])->toBe(2);
+    expect($batch->snapshot['summary']['total_empty_saved'])->toBe(1);
 });

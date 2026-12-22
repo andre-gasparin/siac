@@ -248,6 +248,31 @@ function getTeamSlug(batch: SpreadsheetImportBatchItem): string {
     return batch.team?.slug || props.currentTeamSlug || 'innova';
 }
 
+function getBatchReferenceDates(batch: SpreadsheetImportBatchItem): string[] {
+    if (
+        Array.isArray(batch.reference_dates) &&
+        batch.reference_dates.length > 0
+    ) {
+        return batch.reference_dates;
+    }
+
+    if (batch.reference_date) {
+        return [batch.reference_date];
+    }
+
+    return [];
+}
+
+function formatReferenceDatesTooltip(dates: string[]): string {
+    const formatted = dates.map((d) => formatBrazilianDate(d));
+
+    if (formatted.length <= 20) {
+        return formatted.join(', ');
+    }
+
+    return `${formatted.slice(0, 20).join(', ')} ... (+${formatted.length - 20} datas)`;
+}
+
 function getDownloadUrl(batch: SpreadsheetImportBatchItem): string {
     return `/${getTeamSlug(batch)}/importacao-planilhas/lotes/${batch.id}/download`;
 }
@@ -375,7 +400,12 @@ async function openDetailsDialog(batch: SpreadsheetImportBatchItem) {
                             <th class="border-b p-3">Modelo Utilizado</th>
                             <th class="border-b p-3">Operador</th>
                             <th class="border-b p-3 text-center">Data Ref.</th>
-                            <th class="border-b p-3 text-center">Medições</th>
+                            <th
+                                class="border-b p-3 text-center"
+                                title="Valores numéricos válidos em relação ao total de dados importados"
+                            >
+                                Medições (Valores / Dados)
+                            </th>
                             <th class="border-b p-3 text-center">Status</th>
                             <th class="border-b p-3 text-right">Ações</th>
                         </tr>
@@ -431,12 +461,117 @@ async function openDetailsDialog(batch: SpreadsheetImportBatchItem) {
                             <td
                                 class="p-3 text-center text-muted-foreground tabular-nums"
                             >
-                                {{ formatBrazilianDate(batch.reference_date) }}
+                                <template
+                                    v-if="
+                                        getBatchReferenceDates(batch).length ===
+                                        0
+                                    "
+                                >
+                                    -
+                                </template>
+                                <template
+                                    v-else-if="
+                                        getBatchReferenceDates(batch).length ===
+                                        1
+                                    "
+                                >
+                                    {{
+                                        formatBrazilianDate(
+                                            getBatchReferenceDates(batch)[0],
+                                        )
+                                    }}
+                                </template>
+                                <div
+                                    v-else-if="
+                                        getBatchReferenceDates(batch).length ===
+                                        2
+                                    "
+                                    class="flex flex-col items-center gap-0.5 leading-tight"
+                                >
+                                    <span
+                                        v-for="refDate in getBatchReferenceDates(
+                                            batch,
+                                        )"
+                                        :key="refDate"
+                                        class="text-[11px] font-medium text-foreground/90"
+                                    >
+                                        {{ formatBrazilianDate(refDate) }}
+                                    </span>
+                                </div>
+                                <div
+                                    v-else
+                                    class="flex flex-col items-center gap-0.5 leading-tight"
+                                    :title="
+                                        formatReferenceDatesTooltip(
+                                            getBatchReferenceDates(batch),
+                                        )
+                                    "
+                                >
+                                    <span
+                                        class="text-[11px] font-medium whitespace-nowrap text-foreground/90"
+                                    >
+                                        {{
+                                            formatBrazilianDate(
+                                                getBatchReferenceDates(
+                                                    batch,
+                                                )[0],
+                                            )
+                                        }}
+                                        –
+                                        {{
+                                            formatBrazilianDate(
+                                                getBatchReferenceDates(batch)[
+                                                    getBatchReferenceDates(
+                                                        batch,
+                                                    ).length - 1
+                                                ],
+                                            )
+                                        }}
+                                    </span>
+                                    <span
+                                        class="inline-flex rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
+                                    >
+                                        {{
+                                            getBatchReferenceDates(batch).length
+                                        }}
+                                        datas
+                                    </span>
+                                </div>
                             </td>
-                            <td
-                                class="p-3 text-center font-bold text-foreground tabular-nums"
-                            >
-                                {{ batch.saved_values_count }}
+                            <td class="p-3 text-center tabular-nums">
+                                <div
+                                    v-if="
+                                        batch.filled_values_count !== null &&
+                                        batch.filled_values_count !== undefined
+                                    "
+                                    class="flex flex-col items-center leading-tight"
+                                    :title="`${batch.filled_values_count} valores válidos de ${batch.saved_values_count} dados importados no total`"
+                                >
+                                    <span
+                                        :class="[
+                                            'font-bold',
+                                            batch.filled_values_count === 0 &&
+                                            batch.saved_values_count > 0
+                                                ? 'text-amber-600 dark:text-amber-400'
+                                                : 'text-foreground',
+                                        ]"
+                                    >
+                                        {{ batch.filled_values_count }}
+                                        <span
+                                            class="text-[10px] font-normal text-muted-foreground"
+                                            >valores</span
+                                        >
+                                    </span>
+                                    <span
+                                        class="text-[10px] text-muted-foreground"
+                                    >
+                                        {{ batch.saved_values_count }}
+                                        dados
+                                    </span>
+                                </div>
+                                <span v-else class="font-bold text-foreground">
+                                    {{ batch.saved_values_count }}
+                                </span>
                             </td>
                             <td class="p-3 text-center">
                                 <span

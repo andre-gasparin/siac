@@ -17,7 +17,7 @@ const emit = defineEmits<{
     (e: 'edit-cell', coordinate: string): void;
     (
         e: 'paste-mapping',
-        payload: { source: CellMapping; targetCoordinates: string[] },
+        payload: { sources: CellMapping[]; targetCoordinates: string[] },
     ): void;
     (e: 'delete-mapping', coordinate: string): void;
     (e: 'delete-mappings', coordinates: string[]): void;
@@ -257,14 +257,17 @@ const activeCell = ref<string>('A1');
 const selectionAnchor = ref<string>('A1');
 const selectionLead = ref<string>('A1');
 const isMouseDown = ref<boolean>(false);
-const copiedMapping = ref<CellMapping | null>(null);
+const copiedMappings = ref<CellMapping[] | null>(null);
 
 const mappedLookup = computed(() => {
-    const map = new Map<string, CellMapping>();
+    const map = new Map<string, CellMapping[]>();
 
     if (props.sheetConfig?.mappings) {
         for (const m of props.sheetConfig.mappings) {
-            map.set(m.cell.toUpperCase(), m);
+            const key = m.cell.toUpperCase();
+            const list = map.get(key) ?? [];
+            list.push(m);
+            map.set(key, list);
         }
     }
 
@@ -273,7 +276,7 @@ const mappedLookup = computed(() => {
 
 // Detect row-level mappings in horizontal series
 const mappedRows = computed(() => {
-    const map = new Map<number, CellMapping>();
+    const map = new Map<number, CellMapping[]>();
 
     if (
         props.sheetConfig?.date_mode === 'horizontal_series' &&
@@ -290,7 +293,9 @@ const mappedRows = computed(() => {
             }
 
             if (row) {
-                map.set(row, m);
+                const list = map.get(row) ?? [];
+                list.push(m);
+                map.set(row, list);
             }
         }
     }
@@ -300,7 +305,7 @@ const mappedRows = computed(() => {
 
 // Detect col-level mappings in vertical series
 const mappedCols = computed(() => {
-    const map = new Map<string, CellMapping>();
+    const map = new Map<string, CellMapping[]>();
 
     if (
         props.sheetConfig?.date_mode !== 'horizontal_series' &&
@@ -322,13 +327,37 @@ const mappedCols = computed(() => {
             }
 
             if (col) {
-                map.set(col, m);
+                const list = map.get(col) ?? [];
+                list.push(m);
+                map.set(col, list);
             }
         }
     }
 
     return map;
 });
+
+function formatMappingsSummary(list?: CellMapping[]): string {
+    if (!list || list.length === 0) {
+        return '';
+    }
+
+    return list.map((m) => m.description || 'Mapeado').join(' • ');
+}
+
+function formatShortFixedDate(isoDate?: string | null): string {
+    if (!isoDate) {
+        return '';
+    }
+
+    const parts = isoDate.split('-');
+
+    if (parts.length === 3) {
+        return `${parts[2]}/${parts[1]}`;
+    }
+
+    return isoDate;
+}
 
 // Selection Bounding Box calculation
 const minColNum = computed(() => {
@@ -530,31 +559,31 @@ function onCellDoubleClick(coord: string) {
 
 // Actions
 function handleCopy() {
-    let mapping = mappedLookup.value.get(activeCell.value);
+    let mappings = mappedLookup.value.get(activeCell.value);
 
-    if (!mapping) {
+    if (!mappings || mappings.length === 0) {
         for (const c of selectedCoordinates.value) {
             const found = mappedLookup.value.get(c);
 
-            if (found) {
-                mapping = found;
+            if (found && found.length > 0) {
+                mappings = found;
                 break;
             }
         }
     }
 
-    if (mapping) {
-        copiedMapping.value = { ...mapping };
+    if (mappings && mappings.length > 0) {
+        copiedMappings.value = mappings.map((m) => ({ ...m }));
     }
 }
 
 function handlePaste() {
-    if (!copiedMapping.value) {
+    if (!copiedMappings.value || copiedMappings.value.length === 0) {
         return;
     }
 
     emit('paste-mapping', {
-        source: copiedMapping.value,
+        sources: copiedMappings.value,
         targetCoordinates: selectedCoordinates.value,
     });
 }
@@ -699,24 +728,56 @@ onUnmounted(() => {
                         class="rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-400"
                     >
                         ✓ Mapeada
+                        <template
+                            v-if="
+                                (mappedLookup.get(activeCell)?.length ?? 0) > 1
+                            "
+                        >
+                            ({{ mappedLookup.get(activeCell)?.length }})
+                        </template>
                     </span>
                     <span class="text-muted-foreground">
-                        {{ mappedLookup.get(activeCell)?.description }}
+                        {{
+                            formatMappingsSummary(mappedLookup.get(activeCell))
+                        }}
                         <span
                             v-if="
-                                (mappedLookup.get(activeCell)?.multiplier ??
-                                    1) !== 1
+                                (mappedLookup.get(activeCell)?.[0]
+                                    ?.multiplier ?? 1) !== 1
                             "
                             class="font-bold text-amber-600 tabular-nums dark:text-amber-400"
                         >
-                            (x{{ mappedLookup.get(activeCell)?.multiplier }})
+                            (x{{
+                                mappedLookup.get(activeCell)?.[0]?.multiplier
+                            }})
                         </span>
                         <span
-                            v-if="mappedLookup.get(activeCell)?.date_cell"
+                            v-if="mappedLookup.get(activeCell)?.[0]?.date_cell"
                             class="text-muted-foreground tabular-nums"
                         >
                             [Data:
-                            {{ mappedLookup.get(activeCell)?.date_cell }}]
+                            {{ mappedLookup.get(activeCell)?.[0]?.date_cell }}]
+                        </span>
+                        <span
+                            v-if="mappedLookup.get(activeCell)?.[0]?.time_cell"
+                            class="text-muted-foreground tabular-nums"
+                        >
+                            [Hora:
+                            {{ mappedLookup.get(activeCell)?.[0]?.time_cell }}]
+                        </span>
+                        <span
+                            v-if="mappedLookup.get(activeCell)?.[0]?.fixed_date"
+                            class="font-medium text-violet-700 tabular-nums dark:text-violet-300"
+                        >
+                            [Data fixa:
+                            {{ mappedLookup.get(activeCell)?.[0]?.fixed_date }}]
+                        </span>
+                        <span
+                            v-if="mappedLookup.get(activeCell)?.[0]?.fixed_time"
+                            class="font-medium text-violet-700 tabular-nums dark:text-violet-300"
+                        >
+                            [Hora fixa:
+                            {{ mappedLookup.get(activeCell)?.[0]?.fixed_time }}]
                         </span>
                     </span>
                 </div>
@@ -736,8 +797,9 @@ onUnmounted(() => {
                     </span>
                     <span class="text-muted-foreground">
                         {{
-                            mappedRows.get(parseCoord(activeCell).row)
-                                ?.description
+                            formatMappingsSummary(
+                                mappedRows.get(parseCoord(activeCell).row),
+                            )
                         }}
                     </span>
                 </div>
@@ -775,8 +837,9 @@ onUnmounted(() => {
                     </span>
                     <span class="text-muted-foreground">
                         {{
-                            mappedCols.get(parseCoord(activeCell).col)
-                                ?.description
+                            formatMappingsSummary(
+                                mappedCols.get(parseCoord(activeCell).col),
+                            )
                         }}
                     </span>
                 </div>
@@ -814,10 +877,10 @@ onUnmounted(() => {
 
                 <button
                     type="button"
-                    :disabled="!copiedMapping"
+                    :disabled="!copiedMappings || copiedMappings.length === 0"
                     :class="[
                         'inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs font-medium transition-colors',
-                        copiedMapping
+                        copiedMappings && copiedMappings.length > 0
                             ? 'cursor-pointer bg-background text-foreground hover:bg-muted'
                             : 'cursor-not-allowed bg-muted text-muted-foreground opacity-40',
                     ]"
@@ -990,16 +1053,31 @@ onUnmounted(() => {
                                 <span
                                     v-else-if="mappedCols.has(col)"
                                     class="py-0.2 max-w-[90px] truncate rounded bg-emerald-500/20 px-1 text-[8px] font-bold text-emerald-800 dark:text-emerald-300"
-                                    :title="mappedCols.get(col)?.description"
+                                    :title="
+                                        formatMappingsSummary(
+                                            mappedCols.get(col),
+                                        )
+                                    "
                                 >
                                     {{
                                         mappedCols
-                                            .get(col)
+                                            .get(col)?.[0]
                                             ?.description?.split('-')[1]
                                             ?.trim() ||
-                                        mappedCols.get(col)?.description ||
+                                        mappedCols.get(col)?.[0]?.description ||
                                         'Mapeado'
                                     }}
+                                    <template
+                                        v-if="
+                                            (mappedCols.get(col)?.length ?? 0) >
+                                            1
+                                        "
+                                    >
+                                        +{{
+                                            (mappedCols.get(col)?.length ?? 1) -
+                                            1
+                                        }}
+                                    </template>
                                 </span>
                             </div>
                         </th>
@@ -1062,16 +1140,31 @@ onUnmounted(() => {
                                 <span
                                     v-else-if="mappedRows.has(row)"
                                     class="max-w-[36px] truncate rounded bg-emerald-500/20 px-0.5 text-[7.5px] font-bold text-emerald-800 dark:text-emerald-300"
-                                    :title="mappedRows.get(row)?.description"
+                                    :title="
+                                        formatMappingsSummary(
+                                            mappedRows.get(row),
+                                        )
+                                    "
                                 >
                                     {{
                                         mappedRows
-                                            .get(row)
+                                            .get(row)?.[0]
                                             ?.description?.split('-')[1]
                                             ?.trim() ||
-                                        mappedRows.get(row)?.description ||
+                                        mappedRows.get(row)?.[0]?.description ||
                                         'Mapeado'
                                     }}
+                                    <template
+                                        v-if="
+                                            (mappedRows.get(row)?.length ?? 0) >
+                                            1
+                                        "
+                                    >
+                                        +{{
+                                            (mappedRows.get(row)?.length ?? 1) -
+                                            1
+                                        }}
+                                    </template>
                                 </span>
                             </div>
                         </td>
@@ -1117,6 +1210,13 @@ onUnmounted(() => {
                             <div
                                 v-if="mappedLookup.has(getCoordinate(col, row))"
                                 class="flex flex-col gap-0.5 leading-tight"
+                                :title="
+                                    formatMappingsSummary(
+                                        mappedLookup.get(
+                                            getCoordinate(col, row),
+                                        ),
+                                    )
+                                "
                             >
                                 <div
                                     class="flex items-center justify-between gap-1"
@@ -1127,39 +1227,97 @@ onUnmounted(() => {
                                         {{
                                             mappedLookup.get(
                                                 getCoordinate(col, row),
-                                            )?.description || 'Mapeado'
+                                            )?.[0]?.description || 'Mapeado'
+                                        }}
+                                    </span>
+                                    <span
+                                        v-if="
+                                            (mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.length ?? 0) > 1
+                                        "
+                                        class="shrink-0 rounded bg-indigo-500/20 px-1 text-[8px] font-bold text-indigo-700 dark:text-indigo-300"
+                                    >
+                                        +{{
+                                            (mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.length ?? 1) - 1
                                         }}
                                     </span>
                                 </div>
                                 <div
-                                    class="flex items-center gap-1 text-[8.5px] text-muted-foreground"
+                                    class="flex flex-wrap items-center gap-1 text-[8.5px] text-muted-foreground"
                                 >
                                     <span
                                         v-if="
                                             (mappedLookup.get(
                                                 getCoordinate(col, row),
-                                            )?.multiplier ?? 1) !== 1
+                                            )?.[0]?.multiplier ?? 1) !== 1
                                         "
                                         class="rounded bg-amber-500/20 px-1 font-bold text-amber-700 dark:text-amber-300"
                                     >
                                         x{{
                                             mappedLookup.get(
                                                 getCoordinate(col, row),
-                                            )?.multiplier
+                                            )?.[0]?.multiplier
                                         }}
                                     </span>
                                     <span
                                         v-if="
                                             mappedLookup.get(
                                                 getCoordinate(col, row),
-                                            )?.date_cell
+                                            )?.[0]?.fixed_date
+                                        "
+                                        class="rounded bg-violet-500/20 px-1 font-semibold text-violet-700 dark:text-violet-300"
+                                    >
+                                        📅{{
+                                            formatShortFixedDate(
+                                                mappedLookup.get(
+                                                    getCoordinate(col, row),
+                                                )?.[0]?.fixed_date,
+                                            )
+                                        }}
+                                    </span>
+                                    <span
+                                        v-else-if="
+                                            mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.[0]?.date_cell
                                         "
                                         class="rounded bg-sky-500/20 px-1 text-sky-700 dark:text-sky-300"
                                     >
                                         📅{{
                                             mappedLookup.get(
                                                 getCoordinate(col, row),
-                                            )?.date_cell
+                                            )?.[0]?.date_cell
+                                        }}
+                                    </span>
+                                    <span
+                                        v-if="
+                                            mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.[0]?.fixed_time
+                                        "
+                                        class="rounded bg-violet-500/20 px-1 font-semibold text-violet-700 dark:text-violet-300"
+                                    >
+                                        🕒{{
+                                            mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.[0]?.fixed_time
+                                        }}
+                                    </span>
+                                    <span
+                                        v-else-if="
+                                            mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.[0]?.time_cell
+                                        "
+                                        class="rounded bg-amber-500/20 px-1 text-amber-700 dark:text-amber-300"
+                                    >
+                                        🕒{{
+                                            mappedLookup.get(
+                                                getCoordinate(col, row),
+                                            )?.[0]?.time_cell
                                         }}
                                     </span>
                                 </div>

@@ -2,6 +2,7 @@
 import { AlertTriangle, Download, X } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import type { PreviewResponse } from '@/features/spreadsheet-imports/types';
+import ParameterCategoryBadge from '@/shared/components/ParameterCategoryBadge.vue';
 import { Button } from '@/shared/components/ui/button';
 import {
     Dialog,
@@ -153,6 +154,12 @@ function formatDateTime(val?: string | null): string {
                         </div>
                         <div class="text-lg font-bold text-foreground">
                             {{ preview.total_extracted }}
+                        </div>
+                        <div
+                            v-if="preview.total_filled_values !== undefined"
+                            class="mt-0.5 text-[10px] font-medium text-muted-foreground tabular-nums"
+                        >
+                            {{ preview.total_filled_values }} valores válidos
                         </div>
                     </button>
 
@@ -324,8 +331,14 @@ function formatDateTime(val?: string | null): string {
                                     >
                                 </td>
                                 <td class="p-2">
-                                    <div class="font-medium text-foreground">
-                                        {{ item.parameter_name }}
+                                    <div
+                                        class="flex items-center gap-1.5 font-medium text-foreground"
+                                    >
+                                        <span>{{ item.parameter_name }}</span>
+                                        <ParameterCategoryBadge
+                                            v-if="item.parameter_category"
+                                            :category="item.parameter_category"
+                                        />
                                     </div>
                                     <div
                                         class="text-[10px] text-muted-foreground"
@@ -383,8 +396,11 @@ function formatDateTime(val?: string | null): string {
                                             item.status === 'empty_or_invalid'
                                         "
                                         class="inline-flex items-center rounded-full bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400"
+                                        :title="
+                                            item.error_message || 'Ignorado'
+                                        "
                                     >
-                                        Ignorado
+                                        {{ item.error_message || 'Ignorado' }}
                                     </span>
                                     <span
                                         v-else-if="item.is_update"

@@ -1,5 +1,8 @@
 <?php
 
+use App\Features\Teams\Enums\ParameterCategory;
+use App\Models\MonitoredSystem;
+use App\Models\Parameter;
 use App\Models\SpreadsheetTemplate;
 use App\Models\Team;
 use App\Models\User;
@@ -250,4 +253,62 @@ test('sample preview correctly rounds and formats time cells without 1 minute di
     expect($sheets[0]['cells']['B3'])->toBe('07:00');
     // C3 must end with '07:00' and NOT '06:59'
     expect($sheets[0]['cells']['C3'])->toEndWith('07:00');
+});
+
+test('template create and edit endpoints include parameter categories for selection', function () {
+    $system = MonitoredSystem::create([
+        'team_id' => $this->team->id,
+        'name' => 'Caldeira 1',
+        'is_active' => true,
+    ]);
+
+    Parameter::create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'pH',
+        'category' => ParameterCategory::Online,
+        'unit' => 'pH',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    Parameter::create([
+        'team_id' => $this->team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'pH',
+        'category' => ParameterCategory::Lab,
+        'unit' => 'pH',
+        'sort_order' => 2,
+        'is_active' => true,
+    ]);
+
+    $template = SpreadsheetTemplate::create([
+        'team_id' => $this->team->id,
+        'name' => 'Template Categorias',
+        'config' => ['version' => 1, 'sheets' => []],
+        'is_active' => true,
+    ]);
+
+    $createResp = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.templates.create', ['current_team' => $this->team->slug]));
+
+    $createResp->assertOk();
+    $createResp->assertInertia(fn ($page) => $page
+        ->component('SpreadsheetImports/Templates/Editor')
+        ->where('systems.0.parameters.0.category', 'ON')
+        ->where('systems.0.parameters.1.category', 'LAB')
+    );
+
+    $editResp = $this->actingAs($this->user)
+        ->get(route('spreadsheet-imports.templates.edit', [
+            'current_team' => $this->team->slug,
+            'template' => $template->id,
+        ]));
+
+    $editResp->assertOk();
+    $editResp->assertInertia(fn ($page) => $page
+        ->component('SpreadsheetImports/Templates/Editor')
+        ->where('systems.0.parameters.0.category', 'ON')
+        ->where('systems.0.parameters.1.category', 'LAB')
+    );
 });

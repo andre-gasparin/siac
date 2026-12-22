@@ -2,6 +2,7 @@
 import { AlertTriangle, CheckCircle2, RefreshCw } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import type { PreviewResponse } from '@/features/spreadsheet-imports/types';
+import ParameterCategoryBadge from '@/shared/components/ParameterCategoryBadge.vue';
 import { Button } from '@/shared/components/ui/button';
 import {
     Dialog,
@@ -87,6 +88,22 @@ const filteredItems = computed(() => {
 
 const validCount = computed(() => {
     return props.preview?.items.filter((i) => i.status === 'valid').length ?? 0;
+});
+
+const filledValuesCount = computed(() => {
+    if (props.preview?.total_filled_values !== undefined) {
+        return props.preview.total_filled_values;
+    }
+
+    return (
+        props.preview?.items.filter(
+            (i) => i.status === 'valid' && i.final_value !== null,
+        ).length ?? 0
+    );
+});
+
+const missingDateTimeCount = computed(() => {
+    return props.preview?.total_missing_datetime ?? 0;
 });
 
 function formatDateTime(val?: string | null): string {
@@ -221,6 +238,12 @@ function formatDateTime(val?: string | null): string {
                         >
                             {{ preview.total_empty_or_invalid }}
                         </div>
+                        <div
+                            v-if="missingDateTimeCount > 0"
+                            class="mt-0.5 text-[10px] font-medium text-rose-700/90 dark:text-rose-300/90"
+                        >
+                            {{ missingDateTimeCount }} sem data/hora
+                        </div>
                     </button>
                 </div>
 
@@ -321,8 +344,14 @@ function formatDateTime(val?: string | null): string {
                                     >
                                 </td>
                                 <td class="p-2">
-                                    <div class="font-medium text-foreground">
-                                        {{ item.parameter_name }}
+                                    <div
+                                        class="flex items-center gap-1.5 font-medium text-foreground"
+                                    >
+                                        <span>{{ item.parameter_name }}</span>
+                                        <ParameterCategoryBadge
+                                            v-if="item.parameter_category"
+                                            :category="item.parameter_category"
+                                        />
                                     </div>
                                     <div
                                         class="text-[10px] text-muted-foreground"
@@ -372,8 +401,11 @@ function formatDateTime(val?: string | null): string {
                                             item.status === 'empty_or_invalid'
                                         "
                                         class="inline-flex items-center rounded-full bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400"
+                                        :title="
+                                            item.error_message || 'Ignorado'
+                                        "
                                     >
-                                        Ignorado
+                                        {{ item.error_message || 'Ignorado' }}
                                     </span>
                                     <span
                                         v-else-if="item.is_update"
@@ -423,8 +455,9 @@ function formatDateTime(val?: string | null): string {
                     Cancelar
                 </Button>
                 <div class="flex items-center gap-2">
-                    <span class="text-xs text-muted-foreground">
-                        {{ validCount }} medições válidas prontas para importar
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                        {{ validCount }} dados prontos ({{ filledValuesCount }}
+                        valores preenchidos)
                     </span>
                     <Button
                         type="button"

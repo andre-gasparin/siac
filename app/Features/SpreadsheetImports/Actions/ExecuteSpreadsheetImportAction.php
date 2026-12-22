@@ -19,13 +19,14 @@ class ExecuteSpreadsheetImportAction
      *     system_id: int,
      *     parameter_id: int,
      *     final_value?: float|null,
-     *     measured_at: string,
-     *     measured_date: string,
+     *     measured_at?: string|null,
+     *     measured_date?: string|null,
      *     status?: string,
      * }> $items
      * @return array{
      *     batch_id: int,
      *     saved_count: int,
+     *     filled_values_count: int,
      *     created_count: int,
      *     updated_count: int,
      * }
@@ -57,14 +58,30 @@ class ExecuteSpreadsheetImportAction
             $affected = [];
             $createdCount = 0;
             $updatedCount = 0;
+            $filledValuesCount = 0;
+            $referenceDatesSet = [];
 
             foreach ($items as $item) {
-                if (($item['status'] ?? 'valid') === 'empty_or_invalid' || ! array_key_exists('final_value', $item)) {
+                if (
+                    ($item['status'] ?? 'valid') === 'empty_or_invalid'
+                    || ! array_key_exists('final_value', $item)
+                    || empty($item['measured_at'])
+                    || empty($item['measured_date'])
+                ) {
                     continue;
                 }
 
                 $finalValue = $item['final_value'] !== null ? (float) $item['final_value'] : null;
-                $affected[$item['measured_at']][] = $item['parameter_id'];
+                if ($finalValue !== null) {
+                    $filledValuesCount++;
+                }
+
+                $measuredDate = (string) $item['measured_date'];
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $measuredDate) === 1) {
+                    $referenceDatesSet[$measuredDate] = true;
+                }
+
+                $affected[(string) $item['measured_at']][] = $item['parameter_id'];
 
                 $existing = ParameterValue::query()
                     ->where('team_id', $team->id)
@@ -98,7 +115,7 @@ class ExecuteSpreadsheetImportAction
                         'monitored_system_id' => (int) $item['system_id'],
                         'parameter_id' => (int) $item['parameter_id'],
                         'measured_at' => (string) $item['measured_at'],
-                        'measured_date' => (string) $item['measured_date'],
+                        'measured_date' => $measuredDate,
                         'value' => $finalValue,
                         'source_type' => 'spreadsheet',
                         'created_by' => $user->id,
@@ -117,9 +134,23 @@ class ExecuteSpreadsheetImportAction
             }
 
             $totalSaved = $createdCount + $updatedCount;
+            $referenceDates = array_keys($referenceDatesSet);
+            sort($referenceDates);
+
+            $effectiveReferenceDate = $referenceDate;
+            if (empty($effectiveReferenceDate) && count($referenceDates) === 1) {
+                $effectiveReferenceDate = $referenceDates[0];
+            }
+
+            $storedReferenceDates = ! empty($referenceDates)
+                ? $referenceDates
+                : (! empty($effectiveReferenceDate) ? [$effectiveReferenceDate] : null);
 
             $batch->update([
+                'reference_date' => $effectiveReferenceDate,
+                'reference_dates' => $storedReferenceDates,
                 'saved_values_count' => $totalSaved,
+                'filled_values_count' => $filledValuesCount,
                 'snapshot' => [
                     'changes' => $snapshot,
                     'items' => $items,
@@ -128,6 +159,8 @@ class ExecuteSpreadsheetImportAction
                         'total_new' => $createdCount,
                         'total_updates' => $updatedCount,
                         'total_empty_or_invalid' => count($items) - $totalSaved,
+                        'total_filled_values' => $filledValuesCount,
+                        'total_empty_saved' => $totalSaved - $filledValuesCount,
                     ],
                 ],
             ]);
@@ -139,6 +172,7 @@ class ExecuteSpreadsheetImportAction
             return [
                 'batch_id' => $batch->id,
                 'saved_count' => $totalSaved,
+                'filled_values_count' => $filledValuesCount,
                 'created_count' => $createdCount,
                 'updated_count' => $updatedCount,
             ];

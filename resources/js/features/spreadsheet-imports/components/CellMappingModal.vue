@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { Calendar, Clock, Plus, Trash2 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import type { CellMapping } from '@/features/spreadsheet-imports/types';
+import ParameterCategoryBadge from '@/shared/components/ParameterCategoryBadge.vue';
 import { Button } from '@/shared/components/ui/button';
 import {
     Dialog,
@@ -12,12 +14,15 @@ import {
 } from '@/shared/components/ui/dialog';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
+import type { ParameterCategory } from '@/shared/types';
 
 export interface ParameterOption {
     id: number;
     monitored_system_id: number;
     name: string;
     code?: string | null;
+    tag?: string | null;
+    category?: ParameterCategory | null;
     unit?: string | null;
     decimals?: number;
 }
@@ -28,12 +33,24 @@ export interface SystemOption {
     parameters: ParameterOption[];
 }
 
+interface MappingEntryForm {
+    key: number;
+    monitored_system_id: number;
+    parameter_id: number;
+    multiplier: number;
+    customMultiplier: string;
+}
+
+type FixedOverrideMode = 'none' | 'time' | 'date' | 'datetime';
+
 const props = defineProps<{
     open: boolean;
     cellCoordinate: string;
-    existingMapping?: CellMapping | null;
+    existingMappings?: CellMapping[];
     defaultDateCell?: string;
     defaultTimeCell?: string;
+    defaultFixedDate?: string | null;
+    defaultFixedTime?: string | null;
     systems: SystemOption[];
     dateMode?: string;
     dateRow?: number | string | null;
@@ -42,7 +59,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'update:open', value: boolean): void;
-    (e: 'save', mapping: CellMapping): void;
+    (e: 'save', mappings: CellMapping[]): void;
     (e: 'remove', cell: string): void;
 }>();
 
@@ -97,22 +114,7 @@ const descriptionLabel = computed(() => {
         return `Os valores desta coluna serão vinculados à data encontrada na Coluna ${props.dateColumn ?? 'A'}.`;
     }
 
-    return 'Configure o sistema, parâmetro, multiplicador e referências de data/hora para esta célula.';
-});
-
-const selectedSystemId = ref<number>(props.systems[0]?.id ?? 0);
-const selectedParameterId = ref<number>(0);
-const multiplier = ref<number>(1.0);
-const customMultiplier = ref<string>('1');
-const dateCell = ref<string>('');
-const timeCell = ref<string>('');
-
-const currentSystem = computed(() =>
-    props.systems.find((s) => s.id === selectedSystemId.value),
-);
-
-const availableParameters = computed(() => {
-    return currentSystem.value?.parameters ?? [];
+    return 'Configure um ou mais parâmetros, multiplicadores e referências ou valores fixos de data/hora para esta célula.';
 });
 
 const multiplierPresets = [
@@ -124,95 +126,263 @@ const multiplierPresets = [
     { label: 'x100.000', value: 100000.0 },
 ];
 
+const fixedModeOptions: Array<{ value: FixedOverrideMode; label: string }> = [
+    { value: 'none', label: 'Padrão (Planilha/Aba)' },
+    { value: 'time', label: 'Hora fixa' },
+    { value: 'date', label: 'Data fixa' },
+    { value: 'datetime', label: 'Data e Hora fixas' },
+];
+
+let nextEntryKey = 1;
+const entries = ref<MappingEntryForm[]>([]);
+const dateCell = ref<string>('');
+const timeCell = ref<string>('');
+const fixedMode = ref<FixedOverrideMode>('none');
+const fixedDate = ref<string>('');
+const fixedTime = ref<string>('');
+const validationError = ref<string | null>(null);
+
+const hasExistingMappings = computed(
+    () => (props.existingMappings?.length ?? 0) > 0,
+);
+
+function getSystemParameters(systemId: number): ParameterOption[] {
+    return props.systems.find((s) => s.id === systemId)?.parameters ?? [];
+}
+
+function getSelectedParameter(
+    entry: MappingEntryForm,
+): ParameterOption | undefined {
+    return getSystemParameters(entry.monitored_system_id).find(
+        (p) => p.id === entry.parameter_id,
+    );
+}
+
+function formatParameterOptionLabel(param: ParameterOption): string {
+    const parts = [param.name];
+
+    if (param.category) {
+        parts.push(`(${param.category})`);
+    }
+
+    if (param.unit) {
+        parts.push(`[${param.unit}]`);
+    }
+
+    if (param.code) {
+        parts.push(`• ${param.code}`);
+    }
+
+    return parts.join(' ');
+}
+
+function createDefaultEntry(excludeParamIds: number[] = []): MappingEntryForm {
+    for (const system of props.systems) {
+        const candidate = system.parameters.find(
+            (p) => !excludeParamIds.includes(p.id),
+        );
+
+        if (candidate) {
+            return {
+                key: nextEntryKey++,
+                monitored_system_id: system.id,
+                parameter_id: candidate.id,
+                multiplier: 1.0,
+                customMultiplier: '1',
+            };
+        }
+    }
+
+    const firstSystem = props.systems[0];
+
+    return {
+        key: nextEntryKey++,
+        monitored_system_id: firstSystem?.id ?? 0,
+        parameter_id: firstSystem?.parameters[0]?.id ?? 0,
+        multiplier: 1.0,
+        customMultiplier: '1',
+    };
+}
+
 watch(
     () => props.open,
     (isOpen) => {
-        if (isOpen) {
-            if (props.existingMapping) {
-                selectedSystemId.value =
-                    props.existingMapping.monitored_system_id;
-                selectedParameterId.value = props.existingMapping.parameter_id;
-                multiplier.value = props.existingMapping.multiplier;
-                customMultiplier.value = String(
-                    props.existingMapping.multiplier,
-                );
-                dateCell.value =
-                    props.existingMapping.date_cell ??
-                    props.defaultDateCell ??
-                    '';
-                timeCell.value =
-                    props.existingMapping.time_cell ??
-                    props.defaultTimeCell ??
-                    '';
+        if (!isOpen) {
+            return;
+        }
+
+        validationError.value = null;
+
+        if (props.existingMappings && props.existingMappings.length > 0) {
+            entries.value = props.existingMappings.map((m) => ({
+                key: nextEntryKey++,
+                monitored_system_id: m.monitored_system_id,
+                parameter_id: m.parameter_id,
+                multiplier: m.multiplier ?? 1.0,
+                customMultiplier: String(m.multiplier ?? 1.0),
+            }));
+
+            const primary = props.existingMappings[0];
+            dateCell.value = primary.date_cell ?? props.defaultDateCell ?? '';
+            timeCell.value = primary.time_cell ?? props.defaultTimeCell ?? '';
+            fixedDate.value = primary.fixed_date ?? '';
+            fixedTime.value = primary.fixed_time ?? '';
+
+            if (fixedDate.value && fixedTime.value) {
+                fixedMode.value = 'datetime';
+            } else if (fixedTime.value) {
+                fixedMode.value = 'time';
+            } else if (fixedDate.value) {
+                fixedMode.value = 'date';
             } else {
-                selectedSystemId.value = props.systems[0]?.id ?? 0;
-                selectedParameterId.value =
-                    props.systems[0]?.parameters[0]?.id ?? 0;
-                multiplier.value = 1.0;
-                customMultiplier.value = '1';
-                dateCell.value = props.defaultDateCell ?? '';
-                timeCell.value = props.defaultTimeCell ?? '';
+                fixedMode.value = 'none';
             }
+        } else {
+            entries.value = [createDefaultEntry()];
+            dateCell.value = props.defaultDateCell ?? '';
+            timeCell.value = props.defaultTimeCell ?? '';
+            fixedDate.value = '';
+            fixedTime.value = '';
+            fixedMode.value = 'none';
         }
     },
     { immediate: true },
 );
 
-watch(selectedSystemId, () => {
-    if (
-        !availableParameters.value.some(
-            (p) => p.id === selectedParameterId.value,
-        )
-    ) {
-        selectedParameterId.value = availableParameters.value[0]?.id ?? 0;
-    }
-});
+function onEntrySystemChange(entry: MappingEntryForm) {
+    const params = getSystemParameters(entry.monitored_system_id);
 
-function applyMultiplierPreset(val: number) {
-    multiplier.value = val;
-    customMultiplier.value = String(val);
+    if (!params.some((p) => p.id === entry.parameter_id)) {
+        entry.parameter_id = params[0]?.id ?? 0;
+    }
+
+    validationError.value = null;
 }
 
-function onCustomMultiplierChange() {
-    const parsed = parseFloat(customMultiplier.value.replace(',', '.'));
+function addEntry() {
+    const usedIds = entries.value.map((e) => e.parameter_id);
+    entries.value.push(createDefaultEntry(usedIds));
+    validationError.value = null;
+}
+
+function removeEntry(index: number) {
+    if (entries.value.length <= 1) {
+        return;
+    }
+
+    entries.value.splice(index, 1);
+    validationError.value = null;
+}
+
+function applyMultiplierPreset(entry: MappingEntryForm, val: number) {
+    entry.multiplier = val;
+    entry.customMultiplier = String(val);
+}
+
+function onCustomMultiplierChange(entry: MappingEntryForm) {
+    const parsed = parseFloat(entry.customMultiplier.replace(',', '.'));
 
     if (!isNaN(parsed) && parsed !== 0) {
-        multiplier.value = parsed;
+        entry.multiplier = parsed;
     }
 }
 
 function handleSave() {
-    if (!selectedParameterId.value || !selectedSystemId.value) {
+    validationError.value = null;
+
+    if (entries.value.length === 0) {
         return;
     }
 
-    const selectedParam = availableParameters.value.find(
-        (p) => p.id === selectedParameterId.value,
-    );
+    const seenParameterIds = new Set<number>();
 
-    emit('save', {
-        cell: props.cellCoordinate.toUpperCase(),
-        monitored_system_id: selectedSystemId.value,
-        parameter_id: selectedParameterId.value,
-        date_cell:
-            !isSeriesMode.value && dateCell.value
-                ? dateCell.value.toUpperCase().trim()
+    for (const entry of entries.value) {
+        if (!entry.monitored_system_id || !entry.parameter_id) {
+            validationError.value =
+                'Selecione o sistema e o parâmetro para todos os destinos.';
+
+            return;
+        }
+
+        if (seenParameterIds.has(entry.parameter_id)) {
+            validationError.value =
+                'Não é possível mapear o mesmo parâmetro duas vezes na mesma célula.';
+
+            return;
+        }
+
+        seenParameterIds.add(entry.parameter_id);
+    }
+
+    const resolvedFixedDate =
+        (fixedMode.value === 'date' || fixedMode.value === 'datetime') &&
+        fixedDate.value.trim()
+            ? fixedDate.value.trim()
+            : undefined;
+
+    const resolvedFixedTime =
+        (fixedMode.value === 'time' || fixedMode.value === 'datetime') &&
+        fixedTime.value.trim()
+            ? fixedTime.value.trim().slice(0, 5)
+            : undefined;
+
+    if (
+        (fixedMode.value === 'date' || fixedMode.value === 'datetime') &&
+        !resolvedFixedDate
+    ) {
+        validationError.value = 'Informe a data fixa desejada.';
+
+        return;
+    }
+
+    if (
+        (fixedMode.value === 'time' || fixedMode.value === 'datetime') &&
+        !resolvedFixedTime
+    ) {
+        validationError.value = 'Informe a hora fixa desejada.';
+
+        return;
+    }
+
+    const cell = props.cellCoordinate.toUpperCase();
+    const rowOrCol = isHorizontal.value
+        ? targetRow.value
+        : isVertical.value
+          ? targetCol.value
+          : undefined;
+
+    const result: CellMapping[] = entries.value.map((entry) => {
+        const system = props.systems.find(
+            (s) => s.id === entry.monitored_system_id,
+        );
+        const selectedParam = getSelectedParameter(entry);
+        const categorySuffix = selectedParam?.category
+            ? ` (${selectedParam.category})`
+            : '';
+
+        return {
+            cell,
+            monitored_system_id: entry.monitored_system_id,
+            parameter_id: entry.parameter_id,
+            date_cell:
+                !isSeriesMode.value && dateCell.value.trim()
+                    ? dateCell.value.toUpperCase().trim()
+                    : undefined,
+            time_cell:
+                !isSeriesMode.value && timeCell.value.trim()
+                    ? timeCell.value.toUpperCase().trim()
+                    : undefined,
+            fixed_date: resolvedFixedDate,
+            fixed_time: resolvedFixedTime,
+            multiplier: entry.multiplier,
+            description: selectedParam
+                ? `${system?.name ?? ''} - ${selectedParam.name}${categorySuffix}`
                 : undefined,
-        time_cell:
-            !isSeriesMode.value && timeCell.value
-                ? timeCell.value.toUpperCase().trim()
-                : undefined,
-        multiplier: multiplier.value,
-        description: selectedParam
-            ? `${currentSystem.value?.name ?? ''} - ${selectedParam.name}`
-            : undefined,
-        row_or_col: isHorizontal.value
-            ? targetRow.value
-            : isVertical.value
-              ? targetCol.value
-              : undefined,
+            row_or_col: rowOrCol,
+        };
     });
 
+    emit('save', result);
     emit('update:open', false);
 }
 
@@ -224,7 +394,7 @@ function handleRemove() {
 
 <template>
     <Dialog :open="open" @update:open="emit('update:open', $event)">
-        <DialogContent class="sm:max-w-[500px]">
+        <DialogContent class="flex max-h-[90vh] flex-col sm:max-w-[560px]">
             <DialogHeader>
                 <DialogTitle class="flex items-center gap-2">
                     <span>{{ titleLabel }}</span>
@@ -245,7 +415,7 @@ function handleRemove() {
                 </DialogDescription>
             </DialogHeader>
 
-            <div class="grid gap-4 py-3">
+            <div class="grid gap-4 overflow-y-auto py-2 pr-1">
                 <!-- Informative Banner for Series Mode -->
                 <div
                     v-if="isSeriesMode"
@@ -261,87 +431,149 @@ function handleRemove() {
                     </span>
                 </div>
 
-                <!-- Sistema -->
-                <div class="grid gap-1.5">
-                    <Label for="system-select">Sistema Monitorado</Label>
-                    <select
-                        id="system-select"
-                        v-model="selectedSystemId"
-                        class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                <!-- Parameter Destinations List -->
+                <div class="space-y-3">
+                    <div
+                        v-for="(entry, idx) in entries"
+                        :key="entry.key"
+                        class="space-y-3 rounded-lg border bg-muted/20 p-3"
                     >
-                        <option
-                            v-for="system in systems"
-                            :key="system.id"
-                            :value="system.id"
-                        >
-                            {{ system.name }}
-                        </option>
-                    </select>
-                </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-foreground">
+                                {{
+                                    entries.length > 1
+                                        ? `Parâmetro de Medição #${idx + 1}`
+                                        : 'Destino da Medição'
+                                }}
+                            </span>
+                            <Button
+                                v-if="entries.length > 1"
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                class="h-6 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                @click="removeEntry(idx)"
+                            >
+                                <Trash2 class="mr-1 h-3 w-3" />
+                                Remover
+                            </Button>
+                        </div>
 
-                <!-- Parâmetro -->
-                <div class="grid gap-1.5">
-                    <Label for="parameter-select">Parâmetro de Medição</Label>
-                    <select
-                        id="parameter-select"
-                        v-model="selectedParameterId"
-                        class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                        <!-- Sistema -->
+                        <div class="grid gap-1.5">
+                            <Label :for="`system-select-${entry.key}`"
+                                >Sistema Monitorado</Label
+                            >
+                            <select
+                                :id="`system-select-${entry.key}`"
+                                v-model="entry.monitored_system_id"
+                                class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                @change="onEntrySystemChange(entry)"
+                            >
+                                <option
+                                    v-for="system in systems"
+                                    :key="system.id"
+                                    :value="system.id"
+                                >
+                                    {{ system.name }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <!-- Parâmetro -->
+                        <div class="grid gap-1.5">
+                            <div class="flex items-center justify-between">
+                                <Label :for="`parameter-select-${entry.key}`"
+                                    >Parâmetro de Medição</Label
+                                >
+                                <ParameterCategoryBadge
+                                    v-if="getSelectedParameter(entry)?.category"
+                                    :category="
+                                        getSelectedParameter(entry)!.category!
+                                    "
+                                />
+                            </div>
+                            <select
+                                :id="`parameter-select-${entry.key}`"
+                                v-model="entry.parameter_id"
+                                class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                @change="validationError = null"
+                            >
+                                <option
+                                    v-for="param in getSystemParameters(
+                                        entry.monitored_system_id,
+                                    )"
+                                    :key="param.id"
+                                    :value="param.id"
+                                >
+                                    {{ formatParameterOptionLabel(param) }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <!-- Multiplicador / Fator de Escala -->
+                        <div class="grid gap-1.5 border-t pt-2">
+                            <div class="flex items-center justify-between">
+                                <Label class="text-xs"
+                                    >Fator Multiplicador</Label
+                                >
+                                <span
+                                    class="text-xs font-bold text-primary tabular-nums"
+                                >
+                                    x{{ entry.multiplier }}
+                                </span>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    v-for="preset in multiplierPresets"
+                                    :key="preset.label"
+                                    type="button"
+                                    :class="[
+                                        'rounded border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                        entry.multiplier === preset.value
+                                            ? 'border-primary bg-primary text-primary-foreground'
+                                            : 'border-border bg-background text-muted-foreground hover:bg-muted',
+                                    ]"
+                                    @click="
+                                        applyMultiplierPreset(
+                                            entry,
+                                            preset.value,
+                                        )
+                                    "
+                                >
+                                    {{ preset.label }}
+                                </button>
+                            </div>
+                            <div class="flex items-center gap-2 pt-0.5">
+                                <span class="text-xs text-muted-foreground"
+                                    >Personalizado:</span
+                                >
+                                <Input
+                                    v-model="entry.customMultiplier"
+                                    class="h-7 w-28 text-xs tabular-nums"
+                                    placeholder="ex: 0.05"
+                                    @input="onCustomMultiplierChange(entry)"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        class="w-full border-dashed text-xs"
+                        @click="addEntry"
                     >
-                        <option
-                            v-for="param in availableParameters"
-                            :key="param.id"
-                            :value="param.id"
-                        >
-                            {{ param.name }}
-                            {{ param.unit ? `(${param.unit})` : '' }}
-                            {{ param.code ? `[${param.code}]` : '' }}
-                        </option>
-                    </select>
-                </div>
-
-                <!-- Multiplicador / Fator de Escala -->
-                <div class="grid gap-2 border-t pt-2">
-                    <div class="flex items-center justify-between">
-                        <Label class="text-xs">Fator Multiplicador</Label>
-                        <span
-                            class="text-xs font-bold text-primary tabular-nums"
-                        >
-                            x{{ multiplier }}
-                        </span>
-                    </div>
-                    <div class="flex flex-wrap gap-1.5">
-                        <button
-                            v-for="preset in multiplierPresets"
-                            :key="preset.label"
-                            type="button"
-                            :class="[
-                                'rounded border px-2.5 py-1 text-xs font-medium transition-colors',
-                                multiplier === preset.value
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-border bg-muted/50 text-muted-foreground hover:bg-muted',
-                            ]"
-                            @click="applyMultiplierPreset(preset.value)"
-                        >
-                            {{ preset.label }}
-                        </button>
-                    </div>
-                    <div class="flex items-center gap-2 pt-1">
-                        <span class="text-xs text-muted-foreground"
-                            >Personalizado:</span
-                        >
-                        <Input
-                            v-model="customMultiplier"
-                            class="h-8 w-32 text-xs tabular-nums"
-                            placeholder="ex: 0.05"
-                            @input="onCustomMultiplierChange"
-                        />
-                    </div>
+                        <Plus class="mr-1.5 h-3.5 w-3.5" />
+                        Adicionar outro parâmetro para esta mesma variável
+                    </Button>
                 </div>
 
                 <!-- Referências de Data e Hora (Apenas no modo Células Fixas) -->
                 <div
                     v-if="!isSeriesMode"
-                    class="grid grid-cols-2 gap-3 border-t pt-1"
+                    class="grid grid-cols-2 gap-3 border-t pt-3"
                 >
                     <div class="grid gap-1.5">
                         <Label for="date-cell" class="text-xs"
@@ -366,12 +598,114 @@ function handleRemove() {
                         />
                     </div>
                 </div>
+
+                <!-- Valor Fixo de Data / Hora por Célula -->
+                <div class="space-y-2.5 rounded-lg border bg-muted/20 p-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <Label
+                            class="flex items-center gap-1.5 text-xs font-semibold"
+                        >
+                            <Clock class="h-3.5 w-3.5 text-primary" />
+                            <span>Definir Data / Hora Fixa (opcional)</span>
+                        </Label>
+                        <span
+                            v-if="fixedMode === 'none' && defaultFixedTime"
+                            class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums"
+                        >
+                            Herdando da aba: {{ defaultFixedTime }}
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        <button
+                            v-for="opt in fixedModeOptions"
+                            :key="opt.value"
+                            type="button"
+                            :class="[
+                                'rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors',
+                                fixedMode === opt.value
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border bg-background text-muted-foreground hover:bg-muted',
+                            ]"
+                            @click="
+                                fixedMode = opt.value;
+                                validationError = null;
+                            "
+                        >
+                            {{ opt.label }}
+                        </button>
+                    </div>
+
+                    <div
+                        v-if="fixedMode !== 'none'"
+                        class="grid gap-3 pt-1"
+                        :class="
+                            fixedMode === 'datetime'
+                                ? 'grid-cols-2'
+                                : 'grid-cols-1'
+                        "
+                    >
+                        <div
+                            v-if="
+                                fixedMode === 'date' || fixedMode === 'datetime'
+                            "
+                            class="grid gap-1"
+                        >
+                            <Label
+                                for="fixed-date-input"
+                                class="flex items-center gap-1 text-xs text-muted-foreground"
+                            >
+                                <Calendar class="h-3 w-3" />
+                                Data Fixa
+                            </Label>
+                            <Input
+                                id="fixed-date-input"
+                                v-model="fixedDate"
+                                type="date"
+                                class="h-8 text-xs tabular-nums"
+                            />
+                        </div>
+
+                        <div
+                            v-if="
+                                fixedMode === 'time' || fixedMode === 'datetime'
+                            "
+                            class="grid gap-1"
+                        >
+                            <Label
+                                for="fixed-time-input"
+                                class="flex items-center gap-1 text-xs text-muted-foreground"
+                            >
+                                <Clock class="h-3 w-3" />
+                                Hora Fixa
+                            </Label>
+                            <Input
+                                id="fixed-time-input"
+                                v-model="fixedTime"
+                                type="time"
+                                class="h-8 text-xs tabular-nums"
+                            />
+                        </div>
+                    </div>
+
+                    <p class="text-[11px] text-muted-foreground">
+                        Quando definido, este valor substitui a data e/ou hora
+                        lida da planilha para esta variável.
+                    </p>
+                </div>
+
+                <div
+                    v-if="validationError"
+                    class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+                >
+                    {{ validationError }}
+                </div>
             </div>
 
-            <DialogFooter class="flex sm:justify-between">
+            <DialogFooter class="flex pt-2 sm:justify-between">
                 <div>
                     <Button
-                        v-if="existingMapping"
+                        v-if="hasExistingMappings"
                         variant="destructive"
                         size="sm"
                         type="button"

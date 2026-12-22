@@ -13,7 +13,7 @@ import {
     Upload,
     X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import CellMappingModal from '@/features/spreadsheet-imports/components/CellMappingModal.vue';
 import type { SystemOption } from '@/features/spreadsheet-imports/components/CellMappingModal.vue';
@@ -199,6 +199,26 @@ function handleKeydownTimeInput(e: KeyboardEvent) {
     }
 }
 
+// Sheet fixed time toggle ("Definir Hora")
+const showSheetFixedTimeInput = ref<boolean>(!!activeSheet.value?.fixed_time);
+
+watch(activeSheetIndex, () => {
+    showSheetFixedTimeInput.value = !!activeSheet.value?.fixed_time;
+});
+
+function handleOpenSheetFixedTime() {
+    showSheetFixedTimeInput.value = true;
+
+    if (!activeSheet.value.fixed_time) {
+        activeSheet.value.fixed_time = '09:00';
+    }
+}
+
+function handleClearSheetFixedTime() {
+    activeSheet.value.fixed_time = null;
+    showSheetFixedTimeInput.value = false;
+}
+
 // Expanded / Focus mode state
 const isExpandedMode = ref(false);
 
@@ -209,7 +229,7 @@ const isJsonDrawerOpen = ref(false);
 const isPasteDialogOpen = ref(false);
 
 const pendingPastePayload = ref<{
-    source: CellMapping;
+    sources: CellMapping[];
     targetCoordinates: string[];
 } | null>(null);
 
@@ -242,12 +262,53 @@ const activeSampleHighestCol = computed(() => {
 });
 
 // Cell Mapping Actions
-const activeCellMapping = computed<CellMapping | null>(() => {
-    return (
-        activeSheet.value.mappings.find(
-            (m) =>
-                m.cell.toUpperCase() === selectedCellCoord.value.toUpperCase(),
-        ) ?? null
+function parseRowFromCoord(coord: string): number | null {
+    const match = coord.match(/\d+$/);
+
+    return match ? parseInt(match[0], 10) : null;
+}
+
+function parseColFromCoord(coord: string): string | null {
+    const match = coord.match(/^[A-Z]+/i);
+
+    return match ? match[0].toUpperCase() : null;
+}
+
+function mappingMatchesCoord(mapping: CellMapping, coord: string): boolean {
+    const upper = coord.toUpperCase();
+
+    if (mapping.cell.toUpperCase() === upper) {
+        return true;
+    }
+
+    if (activeSheet.value.date_mode === 'horizontal_series') {
+        const targetRow = parseRowFromCoord(upper);
+        const mappingRow =
+            mapping.row_or_col && !isNaN(Number(mapping.row_or_col))
+                ? Number(mapping.row_or_col)
+                : parseRowFromCoord(mapping.cell);
+
+        return targetRow !== null && mappingRow === targetRow;
+    }
+
+    if (activeSheet.value.date_mode !== 'cell_reference') {
+        const targetCol = parseColFromCoord(upper);
+        const mappingCol =
+            mapping.row_or_col &&
+            typeof mapping.row_or_col === 'string' &&
+            isNaN(Number(mapping.row_or_col))
+                ? mapping.row_or_col.toUpperCase()
+                : parseColFromCoord(mapping.cell);
+
+        return targetCol !== null && mappingCol === targetCol;
+    }
+
+    return false;
+}
+
+const activeCellMappings = computed<CellMapping[]>(() => {
+    return activeSheet.value.mappings.filter((m) =>
+        mappingMatchesCoord(m, selectedCellCoord.value),
     );
 });
 
@@ -256,25 +317,25 @@ function openCellEditor(coord: string) {
     isMappingModalOpen.value = true;
 }
 
-function handleSaveCellMapping(mapping: CellMapping) {
-    const existingIdx = activeSheet.value.mappings.findIndex(
-        (m) => m.cell.toUpperCase() === mapping.cell.toUpperCase(),
-    );
-
-    if (existingIdx >= 0) {
-        activeSheet.value.mappings[existingIdx] = mapping;
-    } else {
-        activeSheet.value.mappings.push(mapping);
+function handleSaveCellMappings(mappingsToSave: CellMapping[]) {
+    if (mappingsToSave.length === 0) {
+        return;
     }
+
+    const targetCoord = mappingsToSave[0].cell.toUpperCase();
+    activeSheet.value.mappings = activeSheet.value.mappings.filter(
+        (m) => !mappingMatchesCoord(m, targetCoord),
+    );
+    activeSheet.value.mappings.push(...mappingsToSave);
 }
 
 function handleRemoveCellMapping(coord: string) {
-    const idx = activeSheet.value.mappings.findIndex(
-        (m) => m.cell.toUpperCase() === coord.toUpperCase(),
+    const before = activeSheet.value.mappings.length;
+    activeSheet.value.mappings = activeSheet.value.mappings.filter(
+        (m) => !mappingMatchesCoord(m, coord),
     );
 
-    if (idx >= 0) {
-        activeSheet.value.mappings.splice(idx, 1);
+    if (activeSheet.value.mappings.length < before) {
         toast.info(`Mapeamento da célula ${coord.toUpperCase()} removido.`);
     }
 }
@@ -289,7 +350,7 @@ function handleRemoveMultipleMappings(coords: string[]) {
 
 // Paste Handling
 function onPasteTriggered(payload: {
-    source: CellMapping;
+    sources: CellMapping[];
     targetCoordinates: string[];
 }) {
     pendingPastePayload.value = payload;
@@ -309,17 +370,22 @@ function onPasteTriggered(payload: {
 function handleConfirmPasteIncrement(
     option: 'row_increment' | 'col_increment' | 'fixed_date',
 ) {
-    if (!pendingPastePayload.value) {
+    if (
+        !pendingPastePayload.value ||
+        pendingPastePayload.value.sources.length === 0
+    ) {
         return;
     }
 
-    const { source, targetCoordinates } = pendingPastePayload.value;
+    const { sources, targetCoordinates } = pendingPastePayload.value;
+    const primarySource = sources[0];
     const isHorizontal = activeSheet.value.date_mode === 'horizontal_series';
     const isVertical =
         activeSheet.value.date_mode !== 'horizontal_series' &&
         activeSheet.value.date_mode !== 'cell_reference';
 
-    const sourceDateCell = source.date_cell ?? activeSheet.value.date_cell;
+    const sourceDateCell =
+        primarySource.date_cell ?? activeSheet.value.date_cell;
     const dateMatch = sourceDateCell
         ? sourceDateCell.match(/^([A-Z]+)(\d+)$/)
         : null;
@@ -355,7 +421,7 @@ function handleConfirmPasteIncrement(
             }
         }
 
-        const newMapping: CellMapping = {
+        const pastedMappings: CellMapping[] = sources.map((source) => ({
             cell: targetCoord.toUpperCase(),
             monitored_system_id: source.monitored_system_id,
             parameter_id: source.parameter_id,
@@ -365,10 +431,16 @@ function handleConfirmPasteIncrement(
                 !isHorizontal && !isVertical && newDateCell
                     ? newDateCell.toUpperCase()
                     : undefined,
+            time_cell:
+                !isHorizontal && !isVertical && source.time_cell
+                    ? source.time_cell.toUpperCase()
+                    : undefined,
+            fixed_date: source.fixed_date ?? undefined,
+            fixed_time: source.fixed_time ?? undefined,
             row_or_col: rowOrCol,
-        };
+        }));
 
-        handleSaveCellMapping(newMapping);
+        handleSaveCellMappings(pastedMappings);
     }
 
     toast.success(
@@ -787,6 +859,47 @@ function handleSaveTemplate() {
                         placeholder="ex: C7"
                     />
                 </div>
+                <div class="flex items-center gap-1">
+                    <Button
+                        v-if="
+                            !showSheetFixedTimeInput && !activeSheet.fixed_time
+                        "
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        class="h-7 gap-1 px-2 text-xs"
+                        title="Define um horário fixo para todos os dados desta aba sem filtrar por horário"
+                        @click="handleOpenSheetFixedTime"
+                    >
+                        <Clock class="h-3 w-3 text-primary" />
+                        <span>Definir Hora</span>
+                    </Button>
+                    <div
+                        v-else
+                        class="flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5"
+                    >
+                        <Clock
+                            class="h-3 w-3 text-violet-700 dark:text-violet-300"
+                        />
+                        <span
+                            class="text-[11px] font-medium whitespace-nowrap text-violet-800 dark:text-violet-200"
+                            >Hora fixa:</span
+                        >
+                        <input
+                            v-model="activeSheet.fixed_time"
+                            type="time"
+                            class="h-6 rounded border border-input bg-background px-1 text-xs tabular-nums"
+                        />
+                        <button
+                            type="button"
+                            class="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                            title="Remover hora fixa da aba"
+                            @click="handleClearSheetFixedTime"
+                        >
+                            <X class="h-3 w-3" />
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div class="flex items-center gap-2">
@@ -1154,6 +1267,54 @@ function handleSaveTemplate() {
                             </div>
                         </div>
                     </template>
+
+                    <!-- Definir Hora Fixa da Aba (todos os modos) -->
+                    <div class="hidden h-5 w-px bg-border sm:block" />
+                    <div class="flex flex-col gap-0.5">
+                        <span
+                            class="flex items-center gap-1 text-[11px] font-medium whitespace-nowrap text-muted-foreground"
+                            title="Define um horário específico para gravar todos os dados desta aba sem filtrar por horário"
+                        >
+                            <Clock
+                                class="h-3 w-3 text-violet-600 dark:text-violet-400"
+                            />
+                            <span>Hora Fixa:</span>
+                        </span>
+                        <Button
+                            v-if="
+                                !showSheetFixedTimeInput &&
+                                !activeSheet.fixed_time
+                            "
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            class="h-7 gap-1 px-2 text-xs whitespace-nowrap"
+                            title="Ao invés de filtrar, aplica este horário específico aos dados desta aba"
+                            @click="handleOpenSheetFixedTime"
+                        >
+                            <Clock class="h-3 w-3 text-primary" />
+                            <span>Definir Hora</span>
+                        </Button>
+                        <div
+                            v-else
+                            class="flex h-7 items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/10 px-1.5"
+                        >
+                            <input
+                                v-model="activeSheet.fixed_time"
+                                type="time"
+                                aria-label="Hora fixa da aba"
+                                class="h-5.5 bg-transparent text-xs font-semibold text-violet-800 tabular-nums focus:outline-none dark:text-violet-200"
+                            />
+                            <button
+                                type="button"
+                                class="rounded p-0.5 text-violet-700/70 transition-colors hover:text-destructive dark:text-violet-300/70"
+                                title="Remover hora fixa da aba"
+                                @click="handleClearSheetFixedTime"
+                            >
+                                <X class="h-3 w-3" />
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Slider Toggle: Ativo (Fixo à direita na Linha) -->
@@ -1296,23 +1457,25 @@ function handleSaveTemplate() {
         <CellMappingModal
             v-model:open="isMappingModalOpen"
             :cell-coordinate="selectedCellCoord"
-            :existing-mapping="activeCellMapping"
+            :existing-mappings="activeCellMappings"
             :default-date-cell="activeSheet.date_cell"
             :default-time-cell="activeSheet.time_cell"
+            :default-fixed-date="activeSheet.fixed_date"
+            :default-fixed-time="activeSheet.fixed_time"
             :systems="systems"
             :date-mode="activeSheet.date_mode"
             :date-row="activeSheet.date_row"
             :date-column="activeSheet.date_column"
-            @save="handleSaveCellMapping"
+            @save="handleSaveCellMappings"
             @remove="handleRemoveCellMapping"
         />
 
         <!-- Paste Increment Dialog -->
         <PasteIncrementDialog
-            v-if="pendingPastePayload"
+            v-if="pendingPastePayload && pendingPastePayload.sources.length > 0"
             v-model:open="isPasteDialogOpen"
-            :source-cell="pendingPastePayload.source.cell"
-            :source-date-cell="pendingPastePayload.source.date_cell"
+            :source-cell="pendingPastePayload.sources[0].cell"
+            :source-date-cell="pendingPastePayload.sources[0].date_cell"
             :target-cells="pendingPastePayload.targetCoordinates"
             @confirm="handleConfirmPasteIncrement"
         />

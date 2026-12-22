@@ -72,7 +72,10 @@ class ProcessSpreadsheetImportQueueAction
                     dateScope: $queueItem->date_scope,
                 );
 
-                if (empty($preview['items'])) {
+                $hasValidItems = collect($preview['items'])
+                    ->contains(fn (array $item): bool => $item['status'] !== 'empty_or_invalid');
+
+                if (! $hasValidItems) {
                     $message = 'Nenhum dado ou medição válida foi encontrada para importar de acordo com o modelo de mapeamento.';
                     if (! empty($preview['warnings'])) {
                         $message .= "\n- ".implode("\n- ", $preview['warnings']);

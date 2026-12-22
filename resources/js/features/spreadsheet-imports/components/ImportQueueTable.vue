@@ -32,10 +32,12 @@ withDefaults(
     defineProps<{
         items: ImportQueueItem[];
         isRefreshing?: boolean;
+        autoRefreshActive?: boolean;
         showTeamColumn?: boolean;
     }>(),
     {
         isRefreshing: false,
+        autoRefreshActive: false,
         showTeamColumn: false,
     },
 );
@@ -57,21 +59,33 @@ const selectedErrorItem = ref<ImportQueueItem | null>(null);
                 Itens na fila são processados sequencialmente a cada 1 minuto
                 pelo Cron do sistema.
             </p>
-            <Button
-                variant="outline"
-                size="sm"
-                class="h-8 gap-1.5 text-xs"
-                :disabled="isRefreshing"
-                @click="emit('refresh')"
-            >
-                <RefreshCw
-                    :class="[
-                        'h-3.5 w-3.5',
-                        isRefreshing ? 'animate-spin text-primary' : '',
-                    ]"
-                />
-                <span>Atualizar Fila</span>
-            </Button>
+            <div class="flex items-center gap-3">
+                <span
+                    v-if="autoRefreshActive"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                    title="A fila e o histórico são atualizados automaticamente a cada 5 segundos"
+                >
+                    <span
+                        class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"
+                    />
+                    Atualização automática ativa
+                </span>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    class="h-8 gap-1.5 text-xs"
+                    :disabled="isRefreshing"
+                    @click="emit('refresh')"
+                >
+                    <RefreshCw
+                        :class="[
+                            'h-3.5 w-3.5',
+                            isRefreshing ? 'animate-spin text-primary' : '',
+                        ]"
+                    />
+                    <span>Atualizar Fila</span>
+                </Button>
+            </div>
         </div>
 
         <!-- Table -->

@@ -25,8 +25,9 @@ class ExecuteSpreadsheetImportRequest extends FormRequest
             'items.*.system_id' => ['required', 'integer'],
             'items.*.parameter_id' => ['required', 'integer'],
             'items.*.final_value' => ['nullable', 'numeric'],
-            'items.*.measured_at' => ['required', 'string'],
-            'items.*.measured_date' => ['required', 'string'],
+            'items.*.measured_at' => ['nullable', 'string'],
+            'items.*.measured_date' => ['nullable', 'string'],
+            'items.*.status' => ['nullable', 'string'],
         ];
     }
 }
