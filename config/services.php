@@ -40,4 +40,12 @@ return [
         'model' => env('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
     ],
 
+    'legacy_siac' => [
+        'base_url' => env('LEGACY_SIAC_API_URL'),
+        'username' => env('LEGACY_SIAC_API_USERNAME'),
+        'password' => env('LEGACY_SIAC_API_PASSWORD'),
+        'timezone' => env('LEGACY_SIAC_TIMEZONE', 'America/Sao_Paulo'),
+        'timeout' => (int) env('LEGACY_SIAC_API_TIMEOUT', 30),
+    ],
+
 ];

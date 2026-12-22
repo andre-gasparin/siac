@@ -5,6 +5,7 @@ import {
     Building2,
     Calculator,
     ClipboardEdit,
+    CloudDownload,
     FileSpreadsheet,
     FileText,
     LayoutGrid,
@@ -19,6 +20,7 @@ import NavUser from '@/app/components/NavUser.vue';
 import { dashboard } from '@/routes';
 import { index as calculationsIndex } from '@/routes/calculations';
 import { index as dataEntryIndex } from '@/routes/data-entry';
+import { index as legacyImportsIndex } from '@/routes/legacy-imports';
 import { index as reportsIndex } from '@/routes/reports';
 import { index as spreadsheetImportsIndex } from '@/routes/spreadsheet-imports';
 import { index as statisticalAnalysisIndex } from '@/routes/statistical-analysis';
@@ -135,6 +137,16 @@ const mainNavItems = computed<NavItem[]>(() => {
             title: 'Usuários',
             href: usersIndex(),
             icon: Users,
+        });
+    }
+
+    if (isAdmin.value && page.props.currentTeam) {
+        items.push({
+            title: 'Importar Legado',
+            href: legacyImportsIndex.url({
+                current_team: page.props.currentTeam.slug,
+            }),
+            icon: CloudDownload,
         });
     }
 
