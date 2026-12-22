@@ -6,6 +6,7 @@ use App\Models\MonitoredSystem;
 use App\Models\Parameter;
 use App\Models\ParameterValue;
 use App\Models\Report;
+use App\Models\ReportItem;
 use App\Models\Team;
 use App\Models\User;
 
@@ -244,4 +245,128 @@ test('chart builder axis inputs preserve small comma-decimal values like 0,00001
         ->assertValue('[data-test="axis-left-min"]', '')
         ->assertValue('[data-test="axis-left-max"]', '')
         ->assertNoJavaScriptErrors();
+});
+
+test('chart node header shows selected period with yellow-to-blue refresh status and Expandir/Ocultar labels', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Sistema Caldeira',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $parameter = Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'Condutividade',
+        'unit' => 'µS/cm',
+        'category' => ParameterCategory::Online,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    ParameterValue::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'parameter_id' => $parameter->id,
+        'measured_at' => '2026-08-04 08:00:00',
+        'measured_date' => '2026-08-04',
+        'value' => 120.5,
+        'source_type' => 'manual',
+    ]);
+
+    $report = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $chartAttrs = [
+        'id' => 'chart-period-status-1',
+        'title' => 'Condutividade Caldeira',
+        'height' => 300,
+        'startDate' => '2026-07-25',
+        'endDate' => '2026-08-03',
+        'teamSlug' => $team->slug,
+        'series' => [[
+            'parameter_id' => $parameter->id,
+            'label' => 'Condutividade',
+            'chart_type' => 'line',
+            'color' => '#2672ab',
+            'stroke_width' => 2,
+            'axis_position' => 'left',
+            'min_val' => null,
+            'max_val' => null,
+            'show_points' => true,
+            'show_values' => false,
+        ]],
+    ];
+
+    $encodedConfig = htmlspecialchars((string) json_encode($chartAttrs), ENT_QUOTES, 'UTF-8');
+
+    ReportItem::create([
+        'team_id' => $team->id,
+        'report_id' => $report->id,
+        'monitored_system_id' => $system->id,
+        'date_reference' => '2026-08-04',
+        'show_data_results' => true,
+        'comment' => '<div data-report-chart="chart-period-status-1" data-chart-id="chart-period-status-1" data-chart-config="'.$encodedConfig.'">Gráfico: Condutividade Caldeira</div>',
+        'metadata' => [
+            'editor' => [
+                'schema_version' => 1,
+                'document' => [
+                    'type' => 'doc',
+                    'content' => [
+                        [
+                            'type' => 'reportChart',
+                            'attrs' => $chartAttrs,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->actingAs($admin);
+
+    $page = visit(route('reports.show', [$team, $report]))
+        ->assertSee('Sistema Caldeira')
+        ->click('[data-test="edit-system-comment"]')
+        ->assertPresent('[data-test="toggle-chart-collapse"]')
+        ->assertAttribute('[data-test="toggle-chart-collapse"]', 'aria-expanded', 'false')
+        ->assertSeeIn('[data-test="toggle-chart-collapse"]', 'Expandir')
+        ->assertPresent('[data-test="update-chart-period"]')
+        ->assertSeeIn('[data-test="update-chart-period"]', '10 dias')
+        ->assertAttribute('[data-test="update-chart-period"]', 'data-chart-period-status', 'outdated');
+
+    expect($page->attribute('[data-test="update-chart-period"]', 'class'))
+        ->toContain('bg-amber-100');
+
+    // Expand and collapse toggles text between Expandir and Ocultar
+    $page->click('[data-test="toggle-chart-collapse"]')
+        ->assertAttribute('[data-test="toggle-chart-collapse"]', 'aria-expanded', 'true')
+        ->assertSeeIn('[data-test="toggle-chart-collapse"]', 'Ocultar')
+        ->click('[data-test="toggle-chart-collapse"]')
+        ->assertAttribute('[data-test="toggle-chart-collapse"]', 'aria-expanded', 'false')
+        ->assertSeeIn('[data-test="toggle-chart-collapse"]', 'Expandir');
+
+    // Selecting a period updates label and switches button from yellow to blue
+    $page->click('[data-test="update-chart-period"]')
+        ->assertPresent('[data-test="chart-period-popover"]')
+        ->click('[data-test="quick-chart-period-15"]')
+        ->assertSeeIn('[data-test="update-chart-period"]', '15 dias')
+        ->assertAttribute('[data-test="update-chart-period"]', 'data-chart-period-status', 'updated');
+
+    expect($page->attribute('[data-test="update-chart-period"]', 'class'))
+        ->toContain('bg-blue-50');
+
+    $page->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
 });

@@ -219,6 +219,30 @@ export function diffDaysInclusive(startDate: string, endDate: string): number {
     return Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
 }
 
+export function formatChartPeriodLabel(
+    startDate: string,
+    endDate: string,
+): string {
+    const days = diffDaysInclusive(startDate, endDate);
+
+    if (days < 1) {
+        return '';
+    }
+
+    return `${days} ${days === 1 ? 'dia' : 'dias'}`;
+}
+
+export function isChartPeriodUpToDate(
+    endDate: string,
+    reportDateReference = '',
+): boolean {
+    if (!reportDateReference) {
+        return true;
+    }
+
+    return Boolean(endDate) && endDate === reportDateReference;
+}
+
 export function buildAutoTitle(series: EditableSeries[]): string {
     if (series.length === 0) {
         return 'Selecione os parâmetros para montar o gráfico';

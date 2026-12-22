@@ -10,7 +10,9 @@ import { computed, ref, watch } from 'vue';
 import {
     QUICK_PERIOD_DAYS,
     diffDaysInclusive,
+    formatChartPeriodLabel,
     formatPtBrDate,
+    isChartPeriodUpToDate,
     shiftIsoDate,
 } from '@/features/reports/components/chart-builder/chartBuilderHelpers';
 
@@ -36,6 +38,7 @@ const isOpen = ref(false);
 const isCustomOpen = ref(false);
 const customStartDate = ref('');
 const customEndDate = ref('');
+const wasUpdatedInSession = ref(false);
 
 const anchorEndDate = computed(
     () => props.reportDateReference || props.endDate,
@@ -44,6 +47,38 @@ const anchorEndDate = computed(
 const currentDays = computed(() =>
     diffDaysInclusive(props.startDate, props.endDate),
 );
+
+const periodLabel = computed(() =>
+    formatChartPeriodLabel(props.startDate, props.endDate),
+);
+
+const isUpToDate = computed(
+    () =>
+        wasUpdatedInSession.value ||
+        isChartPeriodUpToDate(props.endDate, props.reportDateReference),
+);
+
+const triggerTitle = computed(() => {
+    const suffix = periodLabel.value ? ` (${periodLabel.value})` : '';
+
+    return isUpToDate.value
+        ? `Período atualizado${suffix} — clique para alterar`
+        : `Período desatualizado${suffix} — clique para atualizar`;
+});
+
+const triggerClasses = computed(() => {
+    if (isUpToDate.value) {
+        return [
+            'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-700/80 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60',
+            isOpen.value ? 'ring-2 ring-blue-400/50' : '',
+        ];
+    }
+
+    return [
+        'border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200/80 dark:border-amber-600/80 dark:bg-amber-950/70 dark:text-amber-200 dark:hover:bg-amber-900/70',
+        isOpen.value ? 'ring-2 ring-amber-400/50' : '',
+    ];
+});
 
 const activeQuickDays = computed<number | null>(() => {
     if (!anchorEndDate.value || props.endDate !== anchorEndDate.value) {
@@ -66,6 +101,13 @@ const isCustomValid = computed(
         customDays.value <= 365,
 );
 
+watch(
+    () => props.reportDateReference,
+    () => {
+        wasUpdatedInSession.value = false;
+    },
+);
+
 watch(isOpen, (open) => {
     if (open) {
         isCustomOpen.value = false;
@@ -86,6 +128,7 @@ function selectQuickDays(days: number): void {
 
     isOpen.value = false;
     isCustomOpen.value = false;
+    wasUpdatedInSession.value = true;
 
     emit('select', {
         chartId: props.chartId,
@@ -109,6 +152,7 @@ function applyCustomPeriod(): void {
 
     isOpen.value = false;
     isCustomOpen.value = false;
+    wasUpdatedInSession.value = true;
 
     emit('select', {
         chartId: props.chartId,
@@ -125,22 +169,24 @@ function applyCustomPeriod(): void {
                 <button
                     type="button"
                     data-test="update-chart-period"
+                    :data-chart-period-status="
+                        isUpToDate ? 'updated' : 'outdated'
+                    "
                     :disabled="isUpdating"
                     :aria-busy="isUpdating || undefined"
-                    aria-label="Atualizar período do gráfico"
-                    title="Atualizar período do gráfico"
-                    class="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-wait disabled:opacity-60"
-                    :class="
-                        isOpen
-                            ? 'border-primary/40 bg-primary/10 text-primary'
-                            : ''
-                    "
+                    :aria-label="triggerTitle"
+                    :title="triggerTitle"
+                    class="inline-flex h-7 items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60"
+                    :class="triggerClasses"
                     @click.stop
                 >
                     <RefreshCw
-                        class="size-3.5"
-                        :class="isUpdating ? 'animate-spin text-primary' : ''"
+                        class="size-3.5 shrink-0"
+                        :class="isUpdating ? 'animate-spin' : ''"
                     />
+                    <span v-if="periodLabel" class="whitespace-nowrap">
+                        {{ periodLabel }}
+                    </span>
                 </button>
             </PopoverTrigger>
 

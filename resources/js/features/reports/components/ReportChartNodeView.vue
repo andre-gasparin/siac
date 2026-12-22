@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
             data-drag-handle
             data-test="chart-drag-handle"
             title="Arraste para reposicionar o gráfico"
-            class="flex cursor-grab items-start justify-between gap-2 bg-muted/40 px-2.5 py-2 select-none active:cursor-grabbing"
+            class="flex cursor-grab flex-wrap items-start justify-between gap-2 bg-muted/40 px-2.5 py-2 select-none active:cursor-grabbing"
             :class="!isCollapsed ? 'border-b border-border/70' : ''"
         >
             <div class="flex min-w-0 flex-1 items-start gap-1.5">
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div
-                class="flex shrink-0 items-center gap-1"
+                class="flex shrink-0 flex-wrap items-center gap-1"
                 @mousedown.stop
                 @click.stop
             >
@@ -303,14 +303,16 @@ onBeforeUnmount(() => {
                 <button
                     type="button"
                     data-test="toggle-chart-collapse"
+                    :aria-expanded="!isCollapsed"
                     :title="
-                        isCollapsed ? 'Expandir prévia' : 'Minimizar prévia'
+                        isCollapsed ? 'Expandir gráfico' : 'Ocultar gráfico'
                     "
-                    class="grid size-7 place-items-center rounded-md border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
                     @click="isCollapsed = !isCollapsed"
                 >
                     <ChevronDown v-if="isCollapsed" class="size-3.5" />
                     <ChevronUp v-else class="size-3.5" />
+                    <span>{{ isCollapsed ? 'Expandir' : 'Ocultar' }}</span>
                 </button>
 
                 <ReportChartPeriodPopover
