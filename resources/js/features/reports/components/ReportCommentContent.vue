@@ -27,6 +27,7 @@ const props = withDefaults(
         charts?: Record<string, ChartSeries[]>;
         teamSlug?: string;
         chartCollapseSignal?: { seq: number; collapsed: boolean } | null;
+        chartsCollapsed?: boolean;
         imagesCollapsed?: boolean;
         clientChartStyle?: boolean;
     }>(),
@@ -35,6 +36,7 @@ const props = withDefaults(
         charts: undefined,
         teamSlug: undefined,
         chartCollapseSignal: null,
+        chartsCollapsed: false,
         imagesCollapsed: false,
         clientChartStyle: false,
     },
@@ -54,7 +56,7 @@ const collapsedImages = reactive<Record<string, boolean>>({});
 const fetchedCharts = reactive<Record<string, ChartSeries[]>>({});
 const loadingCharts = reactive<Record<string, boolean>>({});
 const collapsedCharts = reactive<Record<string, boolean>>({});
-const defaultCollapsed = ref(false);
+const defaultCollapsed = ref(props.chartsCollapsed);
 
 function isChartCollapsed(chartId: string): boolean {
     if (chartId in collapsedCharts) {
@@ -64,8 +66,28 @@ function isChartCollapsed(chartId: string): boolean {
     return defaultCollapsed.value;
 }
 
+function fetchVisibleCharts(): void {
+    for (const segment of segments.value) {
+        if (segment.type === 'chart' && !isChartCollapsed(segment.chartId)) {
+            void fetchChartFallback(segment);
+        }
+    }
+}
+
 function toggleChartCollapse(chartId: string): void {
-    collapsedCharts[chartId] = !isChartCollapsed(chartId);
+    const nextCollapsed = !isChartCollapsed(chartId);
+    collapsedCharts[chartId] = nextCollapsed;
+
+    if (!nextCollapsed) {
+        const segment = segments.value.find(
+            (item): item is Extract<CommentSegment, { type: 'chart' }> =>
+                item.type === 'chart' && item.chartId === chartId,
+        );
+
+        if (segment) {
+            void fetchChartFallback(segment);
+        }
+    }
 }
 
 function isImageCollapsed(imageKey: string): boolean {
@@ -391,6 +413,25 @@ watch(
                 collapsedCharts[segment.chartId] = collapsed;
             }
         }
+
+        if (!collapsed) {
+            fetchVisibleCharts();
+        }
+    },
+);
+
+watch(
+    () => props.chartsCollapsed,
+    (collapsed) => {
+        defaultCollapsed.value = collapsed;
+
+        for (const key of Object.keys(collapsedCharts)) {
+            delete collapsedCharts[key];
+        }
+
+        if (!collapsed) {
+            fetchVisibleCharts();
+        }
     },
 );
 
@@ -419,11 +460,7 @@ onMounted(() => {
 watch(
     [segments, () => props.charts, () => props.teamSlug],
     () => {
-        for (const segment of segments.value) {
-            if (segment.type === 'chart') {
-                void fetchChartFallback(segment);
-            }
-        }
+        fetchVisibleCharts();
     },
     { immediate: true },
 );

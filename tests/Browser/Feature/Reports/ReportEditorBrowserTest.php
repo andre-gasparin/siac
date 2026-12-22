@@ -1090,3 +1090,139 @@ test('report edit historical data table automatically scrolls to the bottom when
     $page->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 });
+
+test('previous reports panel renders rich preview with icons, images, and collapsed charts that expand on demand', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $team = Team::factory()->create();
+    $team->members()->attach($admin, ['role' => 'admin']);
+    $admin->update(['current_team_id' => $team->id]);
+
+    $system = MonitoredSystem::create([
+        'team_id' => $team->id,
+        'name' => 'Água Clarificada',
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    $parameter = Parameter::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'name' => 'pH',
+        'unit' => 'pH',
+        'decimals' => 2,
+        'sort_order' => 1,
+        'is_active' => true,
+    ]);
+
+    ParameterValue::create([
+        'team_id' => $team->id,
+        'monitored_system_id' => $system->id,
+        'parameter_id' => $parameter->id,
+        'measured_at' => '2026-08-03 08:00:00',
+        'measured_date' => '2026-08-03',
+        'value' => 7.2,
+        'source_type' => 'manual',
+    ]);
+
+    $previousReport = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 03/08/2026',
+        'date_reference' => '2026-08-03',
+        'status' => 'completed',
+    ]);
+
+    $currentReport = Report::create([
+        'team_id' => $team->id,
+        'created_by' => $admin->id,
+        'title' => 'Relatório 04/08/2026',
+        'date_reference' => '2026-08-04',
+        'status' => 'draft',
+    ]);
+
+    $svgImage = 'data:image/svg+xml;base64,'.base64_encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" fill="#0f172a"/></svg>'
+    );
+
+    $chartAttrs = [
+        'id' => 'hist-chart-1',
+        'title' => 'Histórico de pH',
+        'height' => 300,
+        'startDate' => '2026-07-25',
+        'endDate' => '2026-08-03',
+        'teamSlug' => $team->slug,
+        'series' => [[
+            'parameter_id' => $parameter->id,
+            'label' => 'pH',
+            'chart_type' => 'line',
+            'color' => '#2563EB',
+            'stroke_width' => 2,
+            'axis_position' => 'left',
+            'min_val' => null,
+            'max_val' => null,
+            'show_points' => true,
+            'show_values' => false,
+        ]],
+    ];
+
+    $encodedConfig = htmlspecialchars((string) json_encode($chartAttrs), ENT_QUOTES, 'UTF-8');
+    $html = '<p><span data-report-icon="success" class="report-icon report-icon-success">✓</span> <strong>pH</strong> dentro da especificação.</p>'
+        .'<img src="'.$svgImage.'" width="320px" />'
+        .'<div data-report-chart="hist-chart-1" data-chart-id="hist-chart-1" data-chart-config="'.$encodedConfig.'">Gráfico: Histórico de pH</div>';
+
+    ReportItem::create([
+        'team_id' => $team->id,
+        'report_id' => $previousReport->id,
+        'monitored_system_id' => $system->id,
+        'date_reference' => '2026-08-03',
+        'show_data_results' => true,
+        'comment' => $html,
+        'metadata' => [
+            'editor' => [
+                'schema_version' => 1,
+                'document' => [
+                    'type' => 'doc',
+                    'content' => [
+                        [
+                            'type' => 'paragraph',
+                            'content' => [
+                                ['type' => 'reportIcon', 'attrs' => ['kind' => 'success']],
+                                ['type' => 'text', 'text' => ' pH dentro da especificação.'],
+                            ],
+                        ],
+                        [
+                            'type' => 'image',
+                            'attrs' => [
+                                'src' => $svgImage,
+                                'width' => '320px',
+                            ],
+                        ],
+                        [
+                            'type' => 'reportChart',
+                            'attrs' => $chartAttrs,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->actingAs($admin);
+
+    visit(route('reports.show', [$team, $currentReport]))
+        ->assertSee('Água Clarificada')
+        ->click('Relatórios anteriores')
+        ->assertPresent('[data-test="report-history-panel"]')
+        ->assertPresent('[data-test="history-item-preview"] img.siac-marcador[src*="conformidade.svg"]')
+        ->assertPresent('[data-test="history-item-preview"] img:not(.siac-marcador)')
+        ->assertSeeIn('[data-test="history-item-preview"]', 'pH dentro da especificação.')
+        ->assertPresent('[data-test="history-item-preview"] [data-report-chart-node]')
+        ->assertSeeIn('[data-test="history-item-preview"] [data-report-chart-node]', 'Histórico de pH')
+        ->assertAttribute('[data-test="history-item-preview"] [data-test="toggle-preview-chart-collapse"]', 'aria-expanded', 'false')
+        ->assertSeeIn('[data-test="history-item-preview"] [data-test="toggle-preview-chart-collapse"]', 'Expandir')
+        ->click('[data-test="history-item-preview"] [data-test="toggle-preview-chart-collapse"]')
+        ->assertAttribute('[data-test="history-item-preview"] [data-test="toggle-preview-chart-collapse"]', 'aria-expanded', 'true')
+        ->assertSeeIn('[data-test="history-item-preview"] [data-test="toggle-preview-chart-collapse"]', 'Ocultar')
+        ->assertNoJavaScriptErrors()
+        ->assertNoConsoleLogs();
+});

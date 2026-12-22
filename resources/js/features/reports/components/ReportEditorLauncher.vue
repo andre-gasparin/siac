@@ -1116,6 +1116,7 @@ defineExpose({
                     v-model:history-date="historyDate"
                     :history="history"
                     :is-loading="isHistoryLoading"
+                    :team-slug="currentTeam.slug"
                     @close="activePanel = null"
                     @filter="loadHistory"
                     @use-historical="useHistorical"
